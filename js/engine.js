@@ -105,12 +105,19 @@ export function parseCandidates(lines) {
       move: pv[0],
     });
   }
-  let depth = maxDepth;
-  let candidates = [...byKey.values()].filter((c) => c.depth === depth);
-  while (depth > 0 && candidates.length === 0) {
-    depth -= 1;
-    candidates = [...byKey.values()].filter((c) => c.depth === depth);
+  // A search stopped mid-depth leaves the highest depth incomplete (fewer
+  // MultiPV lines than earlier depths). Use the highest *complete* depth:
+  // the expected width is the widest any depth reached. A single legal move
+  // is complete at width 1 at every depth, so it is kept.
+  const byDepth = new Map();
+  for (const candidate of byKey.values()) {
+    if (!byDepth.has(candidate.depth)) byDepth.set(candidate.depth, []);
+    byDepth.get(candidate.depth).push(candidate);
   }
+  const expectedWidth = Math.max(0, ...[...byDepth.values()].map((list) => list.length));
+  let depth = maxDepth;
+  while (depth > 0 && (byDepth.get(depth)?.length || 0) < expectedWidth) depth -= 1;
+  const candidates = byDepth.get(depth) || byDepth.get(maxDepth) || [];
   return candidates.sort((a, b) => a.multipv - b.multipv);
 }
 
@@ -140,16 +147,25 @@ export class EngineClient {
     this.tail = Promise.resolve();
     this.nextId = 1;
     this.failed = null;
+    this.generation = 0;
   }
 
   async ensureReady() {
     if (this.readyPromise) return this.readyPromise;
     this.failed = null;
+    const generation = ++this.generation;
     this.readyPromise = (async () => {
       const worker = this.workerFactory();
       this.worker = worker;
-      worker.addEventListener('message', (event) => this.handleLine(String(event.data)));
+      // Generation guard: lines/errors from a terminated previous worker
+      // must not resolve waiters or finish a search of the new worker.
+      worker.addEventListener('message', (event) => {
+        if (this.generation === generation && this.worker === worker) {
+          this.handleLine(String(event.data));
+        }
+      });
       worker.addEventListener?.('error', (event) => {
+        if (this.generation !== generation || this.worker !== worker) return;
         const error = new Error(event?.message || 'engine worker error');
         this.failed = error;
         this.rejectWaiters(error);
@@ -231,9 +247,12 @@ export class EngineClient {
     this.readyPromise = null;
   }
 
-  cancelCurrent() {
+  // With a token, only cancel when the active search is that exact request;
+  // a stale caller must not stop a newer search. No token = force (retry).
+  cancelCurrent(token = null) {
     const active = this.active;
     if (!active || active.cancelled) return false;
+    if (token && active.token !== token) return false;
     active.cancelled = true;
     try {
       this.send('stop');
@@ -283,6 +302,7 @@ export class EngineClient {
     const completion = new Promise((resolve) => {
       this.active = {
         id: request.id,
+        token: request.token || null,
         lines: [],
         resolve,
         cancelled: false,
@@ -333,7 +353,13 @@ export class EngineClient {
   }
 
   async retry() {
-    this.cancelCurrent();
+    // Finish the active search now; terminating the worker alone would leave
+    // its promise pending until the cancel/search timeout fired.
+    if (this.active) {
+      const lines = [...this.active.lines];
+      this.finishActive({ cancelled: true, lines });
+    }
+    this.generation += 1;
     this.terminateWorker();
     this.failed = null;
     return this.ensureReady();

@@ -11,10 +11,12 @@ import {
 } from './storage.js';
 import {
   TrialLimiter,
+  chooseResponseArrow,
   clearTeachingState,
   createTeachingState,
   detectDangers,
   evaluateTrial,
+  isCurrentTrialResponse,
   selectCandidates,
 } from './teaching.js';
 
@@ -74,6 +76,9 @@ let searchToken = null; // AI move search
 let hintToken = null; // teaching hint / trial-response search
 let pendingTeaching = null; // teaching choice for the next game when pending mode differs
 let dangerFlashKey = '';
+let animating = false;
+let animationTimer = null;
+let dangersCache = { key: '', value: [] };
 
 const teach = createTeachingState();
 const trialLimiter = new TrialLimiter();
@@ -134,9 +139,17 @@ function pendingSettings() {
 // (AI: last global choice; two-player: off) unless the user just toggled it.
 function pendingTeachingValue() {
   const pending = pendingSettings();
-  if (pending.mode === state.game.mode) return state.game.teaching;
+  if (pending.mode === state.game.mode) {
+    // Locked two-player game already over: checkbox sets the next game's
+    // preference without touching the finished game's locked value.
+    if (pending.mode === 'two' && twoPlayerTeachingLocked(state.game) && game.status().over) {
+      return pendingTeaching !== null ? pendingTeaching : (state.twoTeaching ?? state.game.teaching);
+    }
+    return state.game.teaching;
+  }
   if (pendingTeaching !== null) return pendingTeaching;
-  return pending.mode === 'two' ? false : state.teaching;
+  // Two-player: first time defaults off, afterwards remember last choice.
+  return pending.mode === 'two' ? (state.twoTeaching ?? false) : state.teaching;
 }
 
 function isHumanTurn() {
@@ -145,21 +158,24 @@ function isHumanTurn() {
 }
 
 function canRequestHint() {
-  return teachingOn() && !thinking && !hintThinking && !game.status().over && isHumanTurn();
+  return teachingOn() && !thinking && !hintThinking && !animating
+    && !game.status().over && isHumanTurn();
 }
 
 function cancelAiSearch() {
-  if (searchToken) searchToken.cancelled = true;
+  const token = searchToken;
+  if (token) token.cancelled = true;
   searchToken = null;
   thinking = false;
-  engine.cancelCurrent();
+  engine.cancelCurrent(token);
 }
 
 function cancelHintSearch() {
-  if (hintToken) hintToken.cancelled = true;
+  const token = hintToken;
+  if (token) token.cancelled = true;
   hintToken = null;
   hintThinking = false;
-  engine.cancelCurrent();
+  engine.cancelCurrent(token);
 }
 
 function clearTeach() {
@@ -168,8 +184,26 @@ function clearTeach() {
 }
 
 function currentDangers() {
-  if (!teachingOn() || thinking || teach.stage === 'trial' || !isHumanTurn()) return [];
-  return detectDangers(game.fen(), game.turn());
+  // No badges while the opponent piece is still sliding; they appear (and
+  // flash once) after the animation ends.
+  if (!teachingOn() || thinking || animating || teach.stage === 'trial' || !isHumanTurn()) return [];
+  const key = positionId();
+  if (dangersCache.key !== key) {
+    dangersCache = { key, value: detectDangers(game.fen(), game.turn()) };
+  }
+  return dangersCache.value;
+}
+
+function trialCheckSquare() {
+  if (teach.stage !== 'trial') return undefined;
+  if (!teach.trialInCheck) return null;
+  const opponent = game.turn() === 'w' ? 'b' : 'w';
+  for (const row of game.board()) {
+    for (const piece of row) {
+      if (piece?.type === 'k' && piece.color === opponent) return piece.square;
+    }
+  }
+  return null;
 }
 
 function refresh(animation = null) {
@@ -188,11 +222,16 @@ function refresh(animation = null) {
     hint: teach.stage === 'trial' && !teach.trialArrow ? null : teach.arrow,
     dangers,
     dangerFlash,
-    candidateSquares: teach.candidates.map((candidate) => candidate.square),
+    // Candidate rings only in the candidates stage; during a trial they
+    // could circle now-empty squares.
+    candidateSquares: teach.stage === 'candidates'
+      ? teach.candidates.map((candidate) => candidate.square)
+      : [],
     trial: teach.trial,
     responseArrow: teach.responseArrow,
     animation,
-    interactive: isHumanTurn() && !thinking && !pendingPromotion,
+    interactive: isHumanTurn() && !thinking && !animating && !pendingPromotion,
+    checkSquareOverride: trialCheckSquare(),
   });
 
   els.status.textContent = thinking
@@ -273,7 +312,7 @@ function syncControlStates() {
 
   const locked = twoPlayerTeachingLocked(state.game);
   els.teachingEnabled.checked = pendingTeachingValue();
-  els.teachingEnabled.disabled = locked && pending.mode === 'two';
+  els.teachingEnabled.disabled = locked && pending.mode === 'two' && !game.status().over;
 
   const notes = [];
   if (state.activeProfile !== state.game.profile) {
@@ -283,7 +322,8 @@ function syncControlStates() {
     || (pending.mode === 'ai' && pending.playerColor !== state.game.playerColor)) {
     notes.push('模式與執色需按「開新局」才套用，目前棋局不變；教學模式將依勾選套用到新局。');
   }
-  if (locked) notes.push('雙人教學模式已於開局時鎖定，本局不能更改。');
+  if (locked && !game.status().over) notes.push('雙人教學模式已於開局時鎖定，本局不能更改。');
+  if (locked && game.status().over) notes.push('本局已結束；教學勾選將套用到下一局，不改本局鎖定值。');
   els.settingsNote.textContent = notes.join(' ');
 
   const inTrial = teach.stage === 'trial';
@@ -293,15 +333,15 @@ function syncControlStates() {
     : teach.stage === 'arrow'
       ? '關閉提示'
       : '提示';
-  els.showHint.disabled = inTrial
+  els.showHint.disabled = animating || (inTrial
     ? teach.returnStage === 'arrow' || hintThinking
-    : !canRequestHint() && teach.stage !== 'arrow';
+    : !canRequestHint() && teach.stage !== 'arrow');
   els.confirmTrial.hidden = !inTrial;
   els.retryTrial.hidden = !inTrial;
   els.cancelHint.hidden = teach.stage !== 'candidates';
   els.undo.hidden = inTrial;
-  els.undo.disabled = game.moves.length === 0 || thinking;
-  els.resign.disabled = game.status().over || game.moves.length === 0 || inTrial;
+  els.undo.disabled = game.moves.length === 0 || thinking || animating;
+  els.resign.disabled = game.status().over || game.moves.length === 0 || inTrial || animating;
   els.retryEngine.hidden = !engineFailed;
 }
 
@@ -317,7 +357,7 @@ function selectSquare(square) {
 }
 
 function onSquareClick(square) {
-  if (!isHumanTurn() || thinking || pendingPromotion) return;
+  if (!isHumanTurn() || thinking || animating || pendingPromotion) return;
   setMessage('');
 
   if (teach.stage === 'trial') {
@@ -354,7 +394,13 @@ function onSquareClick(square) {
 // A destination was chosen for the selected piece. Inside the hint flow this
 // is a trial preview; otherwise it is a normal two-tap move.
 function chooseDestination(targets) {
-  const inHintFlow = teach.stage === 'candidates' || teach.stage === 'arrow' || teach.stage === 'trial';
+  const inHintFlow = !teach.trialExhausted
+    && (teach.stage === 'candidates' || teach.stage === 'arrow' || teach.stage === 'trial');
+  if (inHintFlow && !trialLimiter.canUse(positionId(), targets[0].to)) {
+    // Quota check before the promotion dialog opens.
+    enterTrial(targets[0]);
+    return;
+  }
   if (targets.some((move) => move.promotion)) {
     pendingPromotion = { from: selected, to: targets[0].to, color: game.turn(), trial: inHintFlow };
     openPromotionDialog();
@@ -392,44 +438,79 @@ function trialObject(move) {
 function enterTrial(move) {
   const limit = trialLimiter.tryUse(positionId(), move.to);
   if (!limit.ok) {
-    clearTeach();
-    setMessage('本回合試走預覽已用完；再點一次目的地即可正常走子，也可以按「提示」看走法箭頭。');
+    // Keep candidates/PV: end only the trial so the user can still view the
+    // arrow, and mark exhausted so the next two-tap move commits directly.
+    if (hintToken) cancelHintSearch();
+    teach.stage = teach.returnStage === 'arrow' ? 'arrow' : 'candidates';
+    teach.trial = null;
+    teach.trialArrow = false;
+    teach.responseArrow = null;
+    teach.responseText = '';
+    teach.responseForUci = null;
+    teach.trialExhausted = true;
+    setMessage('本回合試走預覽已用完；再點一次目的地即可正常走子，也可以按「看走法箭頭」。');
     refresh();
     return;
   }
   if (teach.stage !== 'trial') teach.returnStage = teach.stage;
-  if (hintThinking) cancelHintSearch();
+  // Response searches do not set hintThinking; cancel by token presence.
+  if (hintToken) cancelHintSearch();
   teach.trial = trialObject(move);
   teach.trialArrow = false;
   teach.stage = 'trial';
   teach.responseArrow = null;
   teach.responseText = '';
+  teach.responseForUci = null;
+  teach.responseTriggers = [];
   selected = move.from;
   legalTargets = game.legalMoves(move.from);
 
   const uci = `${move.from}${move.to}${move.promotion || ''}`;
-  const evaluation = evaluateTrial(game.fen(), uci);
+  const evaluation = evaluateTrial(game.fen(), uci, {
+    initialFen: game.initialFen,
+    moves: game.moves,
+  });
+  teach.trialFen = evaluation?.fen || null;
+  teach.trialInCheck = evaluation?.inCheck === true;
   refresh();
   if (evaluation?.triggers.length) {
+    teach.responseTriggers = evaluation.triggers;
     teach.responseText = '對手可能這樣回…';
     refresh();
-    requestResponseArrow(uci);
+    requestResponseArrow(uci, evaluation);
   }
 }
 
 function exitTrial() {
-  if (hintThinking) cancelHintSearch();
+  if (hintToken) cancelHintSearch();
   teach.stage = teach.returnStage;
   teach.trial = null;
   teach.trialArrow = false;
   teach.responseArrow = null;
   teach.responseText = '';
+  teach.responseForUci = null;
+  teach.responseTriggers = [];
+  teach.trialFen = null;
+  teach.trialInCheck = false;
 }
 
-async function requestResponseArrow(trialUci) {
+async function requestResponseArrow(trialUci, evaluation) {
   const token = { cancelled: false };
   hintToken = token;
+  teach.responseForUci = trialUci;
   const atPosition = positionId();
+  const currentTrialUci = () => (teach.trial
+    ? `${teach.trial.from}${teach.trial.to}${teach.trial.promotion || ''}`
+    : null);
+  const stillCurrent = () => isCurrentTrialResponse({
+    token,
+    currentToken: hintToken,
+    stage: teach.stage,
+    trialUci: currentTrialUci(),
+    responseUci: trialUci,
+    positionId: positionId(),
+    atPosition,
+  });
   try {
     const result = await engine.search({
       initialFen: game.initialFen,
@@ -439,22 +520,21 @@ async function requestResponseArrow(trialUci) {
       searchTimeoutMs: 3000,
       token,
     });
-    if (token.cancelled || result.cancelled) return;
-    if (teach.stage !== 'trial' || positionId() !== atPosition) return;
-    const parsed = parseUci(result.move);
-    if (parsed) {
-      teach.responseArrow = parsed;
+    if (result.cancelled || !stillCurrent()) return;
+    // Arrow must be legal and match a trigger; engine best is only a
+    // preference among matching replies.
+    const arrow = chooseResponseArrow(evaluation.fen, evaluation.triggers, result.move);
+    if (arrow) {
+      teach.responseArrow = arrow;
       teach.responseText = '對手可能這樣回';
     } else {
-      teach.responseText = '對手可能有強力回應';
+      teach.responseText = '對手回應計算失敗，可換一步試或直接走子';
     }
     refresh();
   } catch {
-    if (token.cancelled) return;
-    if (teach.stage === 'trial' && positionId() === atPosition) {
-      teach.responseText = '對手可能有強力回應';
-      refresh();
-    }
+    if (!stillCurrent()) return;
+    teach.responseText = '對手回應計算失敗，可換一步試或直接走子';
+    refresh();
   } finally {
     if (hintToken === token) hintToken = null;
   }
@@ -475,6 +555,16 @@ function doMove(input, { byAi = false } = {}) {
   const animation = byAi
     ? { from: move.from, to: move.to, piece: game.pieceAt(move.to) }
     : null;
+  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (animation && !reduced) {
+    animating = true;
+    if (animationTimer) clearTimeout(animationTimer);
+    animationTimer = setTimeout(() => {
+      animating = false;
+      animationTimer = null;
+      refresh();
+    }, 400);
+  }
   refresh(animation);
   maybeAiMove();
   return true;
@@ -519,11 +609,14 @@ async function maybeAiMove() {
 function showArrow() {
   const best = teach.candidates[0];
   if (!best) return;
+  // The arrow belongs to the real position; leave the trial preview first so
+  // it is not drawn over the preview board.
+  if (teach.stage === 'trial') exitTrial();
   teach.arrow = { from: best.from, to: best.to, promotion: best.promotion };
   const pvSan = pvToSan(game.initialFen, game.moves, best.pv?.length ? best.pv : [best.move]);
   teach.arrowText = `建議：${pvSan}`;
-  if (teach.stage === 'trial') { teach.returnStage = 'arrow'; teach.trialArrow = true; }
-  else teach.stage = 'arrow';
+  teach.stage = 'arrow';
+  teach.trialArrow = false;
   refresh();
 }
 
@@ -589,9 +682,16 @@ function startNewGame() {
   cancelAiSearch();
   clearTeach();
   trialLimiter.clear();
+  dangerFlashKey = '';
+  pendingPromotion = null;
+  els.promotionDialog.hidden = true;
+  animating = false;
+  if (animationTimer) clearTimeout(animationTimer);
+  animationTimer = null;
   const profile = state.profiles[state.activeProfile];
   const teaching = pendingTeachingValue();
-  state.teaching = teaching;
+  if (pending.mode === 'two') state.twoTeaching = teaching;
+  else state.teaching = teaching;
   pendingTeaching = null;
   game = new GameController();
   state.game = {
@@ -618,6 +718,10 @@ function startNewGame() {
 function undoMove() {
   cancelAiSearch();
   clearTeach();
+  trialLimiter.clear();
+  dangerFlashKey = '';
+  pendingPromotion = null;
+  els.promotionDialog.hidden = true;
   selected = null;
   legalTargets = [];
   if (state.game.mode === 'two') {
@@ -702,6 +806,7 @@ els.cancelHint.addEventListener('click', () => {
   refresh();
 });
 els.flip.addEventListener('click', () => {
+  if (animating) return;
   clearTeach();
   state.game.flipped = !state.game.flipped;
   updateProfile(state, state.activeProfile, { flipped: state.game.flipped });
@@ -756,13 +861,21 @@ els.teachingEnabled.addEventListener('change', () => {
     return;
   }
   if (twoPlayerTeachingLocked(state.game)) {
+    if (game.status().over) {
+      // Next game's preference only; finished game's locked value untouched.
+      pendingTeaching = value;
+      state.twoTeaching = value;
+      persist();
+    }
     refresh();
     return;
   }
   // AI mode: applies immediately. Two-player before the first move: this is
-  // the pre-game decision, locked once the game starts.
+  // the pre-game decision, locked once the game starts. Each mode remembers
+  // its own last choice.
   state.game.teaching = value;
-  state.teaching = value;
+  if (pending.mode === 'two') state.twoTeaching = value;
+  else state.teaching = value;
   clearTeach();
   persist();
   refresh();

@@ -3,10 +3,12 @@ import test from 'node:test';
 
 import {
   TrialLimiter,
+  chooseResponseArrow,
   clearTeachingState,
   createTeachingState,
   detectDangers,
   evaluateTrial,
+  isCurrentTrialResponse,
   seeCapture,
   selectCandidates,
 } from '../js/teaching.js';
@@ -189,4 +191,83 @@ test('teaching state clears fully', () => {
   state.responseArrow = { from: 'e7', to: 'e5' };
   clearTeachingState(state);
   assert.deepEqual(state, createTeachingState());
+});
+
+test('display truncation does not hide big-piece trial trigger (B-02)', () => {
+  // Queen d4 (net 800) and rook a1 (net 400) fill the top-2 display slots;
+  // knight h4 (net 300) is third. Trial f2f3 ignores all three.
+  const fen = '4k3/8/8/4p1p1/3Q3N/8/1p3P2/R3K3 w - - 0 1';
+  const shown = detectDangers(fen, 'w');
+  assert.equal(shown.length, 2);
+  assert.ok(!shown.some((d) => d.square === 'h4'));
+  const result = evaluateTrial(fen, 'f2f3');
+  assert.ok(result.triggers.some((t) => t.type === 'big-piece' && t.square === 'h4'));
+});
+
+test('king is not a lower-value attacker', () => {
+  // Queen d4 protected by pawn c3, attacked only by king e5: Kxd4 is illegal
+  // (into pawn attack), so no danger and no attacked-by-lower flag.
+  const fen = '8/8/8/4k3/3Q4/2P5/8/4K3 w - - 0 1';
+  assert.deepEqual(detectDangers(fen, 'w'), []);
+});
+
+test('trial pawn double-step can be captured en passant', () => {
+  const fen = '4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1';
+  const result = evaluateTrial(fen, 'e2e4');
+  const trigger = result.triggers.find((t) => t.type === 'trial-piece');
+  assert.ok(trigger);
+  assert.equal(trigger.enPassant, true);
+  assert.equal(trigger.net, 100);
+});
+
+test('response arrow is legal and matches the trigger (B-03)', () => {
+  // Trial Nf3 hangs to pawn e4. Engine suggesting a positional/illegal move
+  // must not become the arrow; the capturing reply must.
+  const fen = '4k3/p7/8/8/4p3/8/8/4K1N1 w - - 0 1';
+  const evaluation = evaluateTrial(fen, 'g1f3');
+  assert.ok(evaluation.triggers.length);
+  const positional = chooseResponseArrow(evaluation.fen, evaluation.triggers, 'a7a6');
+  assert.equal(positional.uci, 'e4f3');
+  const illegal = chooseResponseArrow(evaluation.fen, evaluation.triggers, 'e4e9');
+  assert.equal(illegal.uci, 'e4f3');
+  const enginePick = chooseResponseArrow(evaluation.fen, evaluation.triggers, 'e4f3');
+  assert.equal(enginePick.uci, 'e4f3');
+  assert.equal(chooseResponseArrow(evaluation.fen, [], 'e4f3'), null);
+});
+
+test('stale trial response for trial A is discarded after switching to B', () => {
+  const tokenA = { cancelled: false };
+  const tokenB = { cancelled: false };
+  const base = {
+    stage: 'trial', positionId: '3:fen', atPosition: '3:fen',
+  };
+  assert.equal(isCurrentTrialResponse({
+    ...base, token: tokenA, currentToken: tokenB, trialUci: 'e2e3', responseUci: 'e2e4',
+  }), false);
+  assert.equal(isCurrentTrialResponse({
+    ...base, token: tokenA, currentToken: tokenA, trialUci: 'e7e8q', responseUci: 'e7e8n',
+  }), false);
+  assert.equal(isCurrentTrialResponse({
+    ...base, token: tokenB, currentToken: tokenB, trialUci: 'e2e3', responseUci: 'e2e3',
+  }), true);
+});
+
+test('trial limiter canUse peeks without consuming; clear resets quota (undo)', () => {
+  const limiter = new TrialLimiter();
+  limiter.tryUse('pos', 'e4');
+  limiter.tryUse('pos', 'd4');
+  limiter.tryUse('pos', 'c4');
+  assert.equal(limiter.canUse('pos', 'b4'), false);
+  assert.equal(limiter.canUse('pos', 'e4'), true);
+  assert.equal(limiter.usedCount('pos'), 3);
+  limiter.clear();
+  assert.equal(limiter.canUse('pos', 'b4'), true);
+  assert.equal(limiter.tryUse('pos', 'b4').ok, true);
+});
+
+test('trial completing threefold repetition has no response trigger', () => {
+  const moves = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1'];
+  const fen = 'rnbqkb1r/pppppppp/5n2/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 7 4';
+  const result = evaluateTrial(fen, 'f6g8', { initialFen: START, moves });
+  assert.deepEqual(result.triggers, []);
 });

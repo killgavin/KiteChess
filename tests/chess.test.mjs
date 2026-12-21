@@ -311,3 +311,82 @@ test('engine cancellation timeout terminates and rebuilds worker', async () => {
   assert.equal(next.move, 'e2e4');
   assert.equal(workers.length, 2);
 });
+
+test('candidate parser falls back to last complete depth', () => {
+  const candidates = parseCandidates([
+    'info depth 2 multipv 1 score cp 20 pv e2e4 e7e5',
+    'info depth 2 multipv 2 score cp 5 pv d2d4 d7d5',
+    'info depth 3 multipv 1 score cp 25 pv e2e4 e7e5',
+  ]);
+  assert.equal(candidates.length, 2);
+  assert.ok(candidates.every((c) => c.depth === 2));
+
+  // Single legal move: width 1 at every depth is complete, keep deepest.
+  const single = parseCandidates([
+    'info depth 2 multipv 1 score cp 20 pv e2e4',
+    'info depth 3 multipv 1 score cp 25 pv e2e4',
+  ]);
+  assert.equal(single[0].depth, 3);
+});
+
+test('cancelCurrent only stops the matching request token', async () => {
+  const worker = new FakeWorker();
+  const engine = new EngineClient({ workerFactory: () => worker, cancelTimeoutMs: 100 });
+  const token = { cancelled: false };
+  const pending = engine.search({
+    initialFen: defaultState().game.initialFen,
+    moves: [],
+    level: 5,
+    searchTimeoutMs: 1000,
+    token,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(engine.cancelCurrent({ cancelled: false }), false);
+  assert.equal(worker.commands.includes('stop'), false);
+  token.cancelled = true;
+  assert.equal(engine.cancelCurrent(token), true);
+  assert.equal((await pending).cancelled, true);
+});
+
+test('engine retry immediately finishes the active search', async () => {
+  const workers = [];
+  const engine = new EngineClient({
+    workerFactory: () => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    },
+    cancelTimeoutMs: 5000,
+  });
+  const pending = engine.search({
+    initialFen: defaultState().game.initialFen,
+    moves: [],
+    level: 5,
+    searchTimeoutMs: 10000,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await engine.retry();
+  const result = await Promise.race([
+    pending,
+    new Promise((resolve) => setTimeout(() => resolve('timeout'), 200)),
+  ]);
+  assert.equal(result.cancelled, true);
+  assert.equal(workers.length, 2);
+});
+
+test('legacy migration prefers current user; two-player choice remembered', () => {
+  const migrated = sanitizeState({
+    activeProfile: 'son',
+    profiles: {
+      dad: { level: 1, hintEnabled: true },
+      son: { level: 2, hintEnabled: false },
+    },
+    game: { mode: 'ai', moves: [] },
+  });
+  assert.equal(migrated.teaching, false);
+  assert.equal(migrated.twoTeaching, null);
+
+  const remembered = sanitizeState({ teaching: true, twoTeaching: true, game: { moves: [] } });
+  assert.equal(remembered.teaching, true);
+  assert.equal(remembered.twoTeaching, true);
+});

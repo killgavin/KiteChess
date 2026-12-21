@@ -52,18 +52,24 @@ export class BoardView {
     responseArrow = null,
     animation = null,
     interactive = true,
+    checkSquareOverride = undefined,
   }) {
     const dangerBySquare = new Map(dangers.map((danger) => [danger.square, danger]));
     const candidateSet = new Set(candidateSquares);
     if (this.animationTimer) clearTimeout(this.animationTimer);
     const legalBySquare = new Map(legalTargets.map((move) => [move.to, move]));
     const status = game.status();
-    let checkSquare = null;
-    if (status.inCheck) {
+    // Trial preview passes an explicit override (king square or null) so the
+    // check mark follows the previewed position, not the real game.
+    let checkSquare = checkSquareOverride;
+    if (checkSquareOverride === undefined) {
+      checkSquare = null;
+      if (status.inCheck) {
       for (const row of game.board()) {
         for (const piece of row) {
           if (piece?.type === 'k' && piece.color === status.turn) checkSquare = piece.square;
         }
+      }
       }
     }
 

@@ -420,3 +420,12 @@ footer a { color: var(--accent-strong); }
 @media (prefers-reduced-motion: reduce) {
   .danger-badge.danger-flash { animation: none; }
 }
+
+@media (max-width: 420px) {
+  .quick-actions { gap: 0.4rem; }
+  .quick-actions button {
+    padding: 0.55rem 0.35rem;
+    font-size: 0.92rem;
+    white-space: nowrap;
+  }
+}

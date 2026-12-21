@@ -4,8 +4,10 @@ import { parseUci } from './game.js';
 // Teaching-mode prototype logic (spec: 2026-12-21 chess teaching mode).
 // Pure functions over FEN so they can be unit-tested without the DOM.
 // Danger judgement uses a SEE-style capture sequence (net material result),
-// never mere "is attacked", so correct sacrifices / equal exchanges do not
-// get flagged as hanging pieces.
+// never mere "is attacked". SEE only models material exchanges on one square:
+// it does not model check forcing a recapture, positional compensation, or
+// sacrifices whose point is an attack elsewhere, so a correct sacrifice can
+// still be marked if the opponent simply declines / the piece stays en prise.
 
 export const PIECE_VALUES_CP = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
 export const DANGER_NET_THRESHOLD_CP = 100;
@@ -40,17 +42,29 @@ export function legalCapturesTo(fen, square, color) {
   } catch {
     return [];
   }
-  return chess.moves({ verbose: true })
-    .filter((move) => move.to === square && move.captured && move.captured !== 'k');
+  // Only generate moves for actual attackers of the square, not all moves.
+  const captures = [];
+  for (const attackerSquare of chess.attackers(square, color)) {
+    for (const move of chess.moves({ square: attackerSquare, verbose: true })) {
+      if (move.to === square && move.captured && move.captured !== 'k') captures.push(move);
+    }
+  }
+  return captures;
 }
 
 // Net material gain (cp) for `attackerColor` from the best capture sequence
 // on `square`, assuming optimal recaptures and that either side may stop.
 // Returns null when there is no legal capture on the square.
-export function seeCapture(fen, square, attackerColor, depth = 0) {
-  if (depth > 12) return null;
-  const captures = legalCapturesTo(fen, square, attackerColor);
-  if (!captures.length) return null;
+export function seeCapture(fen, square, attackerColor, depth = 0, cache = new Map()) {
+  // Depth cap: assume the side to recapture may stop, so no further gain.
+  if (depth > 12) return 0;
+  const key = `${fen}|${square}|${attackerColor}`;
+  if (cache.has(key)) return cache.get(key);
+  // Least-valuable attacker first: better SEE ordering and earlier pruning
+  // of dominated lines via the cache.
+  const captures = legalCapturesTo(fen, square, attackerColor)
+    .sort((a, b) => PIECE_VALUES_CP[a.piece] - PIECE_VALUES_CP[b.piece]);
+  if (!captures.length) { cache.set(key, null); return null; }
   let best = -Infinity;
   for (const capture of captures) {
     const chess = new Chess(fenWithTurn(fen, attackerColor));
@@ -62,11 +76,13 @@ export function seeCapture(fen, square, attackerColor, depth = 0) {
     }
     if (!move) continue;
     const gained = PIECE_VALUES_CP[capture.captured] + promotionBonus(capture);
-    const recapture = seeCapture(chess.fen(), square, other(attackerColor), depth + 1);
+    const recapture = seeCapture(chess.fen(), square, other(attackerColor), depth + 1, cache);
     const net = gained - Math.max(0, recapture ?? 0);
     if (net > best) best = net;
   }
-  return best === -Infinity ? null : best;
+  const result = best === -Infinity ? null : best;
+  cache.set(key, result);
+  return result;
 }
 
 function kingSquare(chess, color) {
@@ -91,13 +107,14 @@ export function mateInOneThreat(fen, color) {
   }
   for (const move of chess.moves({ verbose: true })) {
     if (move.captured === 'k') continue;
-    const next = new Chess(fenWithTurn(fen, opponent));
     try {
-      if (!next.move({ from: move.from, to: move.to, promotion: move.promotion })) continue;
+      if (!chess.move({ from: move.from, to: move.to, promotion: move.promotion })) continue;
     } catch {
       continue;
     }
-    if (next.isCheckmate()) return move;
+    const mate = chess.inCheck() && chess.isCheckmate();
+    chess.undo();
+    if (mate) return move;
   }
   return null;
 }
@@ -114,7 +131,7 @@ function isPromotionImminent(piece) {
 // Pawns are not marked unless promotion is imminent (7th/2nd rank), in which
 // case losing one is treated as severe. While in check nothing is marked:
 // the check itself is already shown.
-export function detectDangers(fen, color) {
+export function detectDangers(fen, color, { limit = 2 } = {}) {
   let chess;
   try {
     chess = new Chess(fen);
@@ -144,8 +161,11 @@ export function detectDangers(fen, color) {
       const captures = legalCapturesTo(fen, piece.square, opponent);
       if (!captures.length) continue; // e.g. only pinned attackers
       const net = seeCapture(fen, piece.square, opponent);
+      // King excluded: its SEE value is 0, but a king "attacking" a queen is
+      // not a lower-value attacker in the teaching sense.
       const attackedByLower = (piece.type === 'q' || piece.type === 'r')
-        && captures.some((capture) => PIECE_VALUES_CP[capture.piece] < PIECE_VALUES_CP[piece.type]);
+        && captures.some((capture) => capture.piece !== 'k'
+          && PIECE_VALUES_CP[capture.piece] < PIECE_VALUES_CP[piece.type]);
       if ((net ?? -Infinity) < DANGER_NET_THRESHOLD_CP && !attackedByLower) continue;
       let severity = Math.max(net ?? 0, attackedByLower ? PIECE_VALUES_CP[piece.type] - 100 : 0);
       if (imminentPawn) severity = Math.max(severity, 500);
@@ -166,7 +186,7 @@ export function detectDangers(fen, color) {
   }
   return [...bySquare.values()]
     .sort((a, b) => b.severity - a.severity)
-    .slice(0, 2);
+    .slice(0, limit);
 }
 
 function scoreCp(score) {
@@ -177,8 +197,8 @@ function scoreCp(score) {
   return 0;
 }
 
-function candidateBoost(fen, move, dangers) {
-  const chess = new Chess(fen);
+function candidateBoost(fen, move, dangers, sharedChess = null) {
+  const chess = sharedChess || new Chess(fen);
   const mover = chess.turn();
   let applied;
   try {
@@ -187,19 +207,43 @@ function candidateBoost(fen, move, dangers) {
     return null;
   }
   if (!applied) return null;
+  try {
+    return candidateBoostApplied(chess, move, dangers, mover, applied);
+  } finally {
+    if (sharedChess) chess.undo();
+  }
+}
+
+function candidateBoostApplied(chess, move, dangers, mover, applied) {
   let boost = 0;
   const dangerSquares = dangers
     .filter((danger) => danger.reason !== 'mate-in-one')
     .map((danger) => danger.square);
   if (dangerSquares.includes(move.from)) boost += 3;
   if (dangerSquares.length) {
-    const remaining = new Set(
-      detectDangers(chess.fen(), mover)
-        .filter((danger) => danger.reason !== 'mate-in-one' && (danger.net ?? 0) >= DANGER_NET_THRESHOLD_CP)
-        .map((danger) => danger.square),
-    );
-    if (dangerSquares.some((square) => square !== move.from && !remaining.has(square))) boost += 3;
-    if (dangerSquares.some((square) => chess.attackers(square, mover).includes(move.to))) boost += 1;
+    // Cheap check only on the known danger squares (no mate scan / full
+    // detectDangers rerun): a danger counts as resolved when the piece is
+    // gone from that square or its net loss there dropped below threshold.
+    const opponent = other(mover);
+    for (const square of dangerSquares) {
+      if (square === move.from) {
+        // Escaping only counts if the destination is not itself a net loss
+        // (unless the capture already compensates).
+        const destNet = chess.isAttacked(move.to, opponent)
+          ? seeCapture(chess.fen(), move.to, opponent)
+          : null;
+        const capturedValue = applied.captured ? PIECE_VALUES_CP[applied.captured] : 0;
+        if ((destNet ?? -Infinity) >= DANGER_NET_THRESHOLD_CP + capturedValue) boost -= 3;
+        continue;
+      }
+      const piece = chess.get(square);
+      if (!piece || piece.color !== mover) { boost += 3; continue; }
+      const net = chess.isAttacked(square, opponent)
+        ? seeCapture(chess.fen(), square, opponent)
+        : null;
+      if ((net ?? -Infinity) < DANGER_NET_THRESHOLD_CP) boost += 3;
+      else if (chess.attackers(square, mover).includes(move.to)) boost += 1;
+    }
   }
   if (applied.captured) {
     const recapture = seeCapture(chess.fen(), move.to, other(mover));
@@ -207,8 +251,7 @@ function candidateBoost(fen, move, dangers) {
       - Math.max(0, recapture ?? 0);
     if (net >= DANGER_NET_THRESHOLD_CP) boost += 2;
   }
-  if (chess.isCheckmate()) boost += 5;
-  else if (chess.inCheck()) boost += 2;
+  if (chess.inCheck()) boost += chess.isCheckmate() ? 5 : 2;
   return boost;
 }
 
@@ -219,6 +262,8 @@ function candidateBoost(fen, move, dangers) {
 // gives check, defends a threatened piece) over pure positional moves.
 export function selectCandidates(candidates, fen, dangers = []) {
   if (!candidates?.length) return [];
+  let sharedChess = null;
+  try { sharedChess = new Chess(fen); } catch { sharedChess = null; }
   const scored = candidates
     .map((candidate) => ({ ...candidate, cp: scoreCp(candidate.score) }))
     .sort((a, b) => b.cp - a.cp);
@@ -229,7 +274,7 @@ export function selectCandidates(candidates, fen, dangers = []) {
     if (bestCp - candidate.cp > CANDIDATE_WINDOW_CP) continue;
     const parsed = parseUci(candidate.move);
     if (!parsed || seenFrom.has(parsed.from)) continue;
-    const boost = candidateBoost(fen, parsed, dangers);
+    const boost = candidateBoost(fen, parsed, dangers, sharedChess);
     if (boost === null) continue; // illegal candidate, never recommend
     seenFrom.add(parsed.from);
     eligible.push({ ...candidate, ...parsed, square: parsed.from, boost });
@@ -244,7 +289,7 @@ export function selectCandidates(candidates, fen, dangers = []) {
 // arrow. Triggers (any): opponent can checkmate next, the trial piece can be
 // captured at a net loss, another big piece (>= minor) can be captured at a
 // net loss, or the opponent can give check. No trigger never means "safe".
-export function evaluateTrial(fen, uci) {
+export function evaluateTrial(fen, uci, { initialFen = null, moves = null } = {}) {
   const parsed = parseUci(uci);
   if (!parsed) return null;
   let chess;
@@ -260,7 +305,22 @@ export function evaluateTrial(fen, uci) {
   if (!move) return null;
   const afterFen = chess.fen();
   if (chess.isCheckmate() || chess.isStalemate() || chess.isDraw()) {
-    return { move, fen: afterFen, triggers: [] };
+    return { move, fen: afterFen, triggers: [], inCheck: chess.inCheck() };
+  }
+  // A bare FEN cannot see threefold repetition; when the caller supplies the
+  // game history, replay it so a drawing trial move gets no response arrow.
+  if (initialFen && Array.isArray(moves)) {
+    try {
+      const replay = new Chess(initialFen);
+      let ok = true;
+      for (const past of [...moves, uci]) {
+        const parsedPast = parseUci(past);
+        if (!parsedPast || !replay.move(parsedPast)) { ok = false; break; }
+      }
+      if (ok && (replay.isThreefoldRepetition() || replay.isDraw())) {
+        return { move, fen: afterFen, triggers: [], inCheck: chess.inCheck() };
+      }
+    } catch { /* fall through to normal evaluation */ }
   }
 
   const triggers = [];
@@ -268,14 +328,16 @@ export function evaluateTrial(fen, uci) {
   let canCheck = false;
   for (const reply of chess.moves({ verbose: true })) {
     if (reply.captured === 'k') continue;
-    const next = new Chess(afterFen);
     try {
-      if (!next.move({ from: reply.from, to: reply.to, promotion: reply.promotion })) continue;
+      if (!chess.move({ from: reply.from, to: reply.to, promotion: reply.promotion })) continue;
     } catch {
       continue;
     }
-    if (next.isCheckmate()) canMate = true;
-    else if (next.inCheck()) canCheck = true;
+    if (chess.inCheck()) {
+      canCheck = true;
+      if (chess.isCheckmate()) canMate = true;
+    }
+    chess.undo();
     if (canMate && canCheck) break;
   }
   if (canMate) triggers.push({ type: 'mate' });
@@ -287,8 +349,26 @@ export function evaluateTrial(fen, uci) {
       triggers.push({ type: 'trial-piece', square: move.to, net });
     }
   }
+  // En passant: a double-stepped trial pawn can be captured on the square
+  // behind it, which legalCapturesTo(move.to) never sees.
+  if (move.flags?.includes('b')) {
+    for (const reply of chess.moves({ verbose: true })) {
+      if (!reply.flags?.includes('e')) continue;
+      const capturedSquare = `${reply.to[0]}${move.to[1]}`;
+      if (capturedSquare !== move.to) continue;
+      const next = new Chess(afterFen);
+      if (!next.move({ from: reply.from, to: reply.to })) continue;
+      const recapture = seeCapture(next.fen(), reply.to, mover);
+      const net = PIECE_VALUES_CP.p - Math.max(0, recapture ?? 0);
+      if (net >= DANGER_NET_THRESHOLD_CP
+        && !triggers.some((t) => t.type === 'trial-piece')) {
+        triggers.push({ type: 'trial-piece', square: move.to, net, enPassant: true });
+      }
+    }
+  }
 
-  for (const danger of detectDangers(afterFen, mover)) {
+  // Full list, not the UI's top-2 display truncation.
+  for (const danger of detectDangers(afterFen, mover, { limit: Infinity })) {
     if (danger.square === move.to || danger.reason === 'mate-in-one') continue;
     if (PIECE_VALUES_CP[danger.type] < PIECE_VALUES_CP.n) continue;
     if ((danger.net ?? -Infinity) < DANGER_NET_THRESHOLD_CP) continue;
@@ -296,7 +376,68 @@ export function evaluateTrial(fen, uci) {
   }
 
   if (!canMate && canCheck) triggers.push({ type: 'check' });
-  return { move, fen: afterFen, triggers };
+  return { move, fen: afterFen, triggers, inCheck: chess.inCheck() };
+}
+
+// Pick the opponent-response arrow: it must be a legal reply that actually
+// matches a trigger (mate / captures the threatened piece at a net loss /
+// gives check). Prefer the engine's best move when it matches; otherwise the
+// most severe matching legal reply. Returns null when nothing matches.
+export function chooseResponseArrow(afterFen, triggers, engineUci = null) {
+  if (!triggers?.length) return null;
+  let chess;
+  try { chess = new Chess(afterFen); } catch { return null; }
+  const mover = other(chess.turn());
+  const matching = [];
+  for (const reply of chess.moves({ verbose: true })) {
+    if (reply.captured === 'k') continue;
+    try {
+      if (!chess.move({ from: reply.from, to: reply.to, promotion: reply.promotion })) continue;
+    } catch { continue; }
+    const nextFen = chess.fen();
+    const replyCheckFirst = chess.inCheck();
+    const replyMate = replyCheckFirst && chess.isCheckmate();
+    const replyCheck = replyCheckFirst;
+    chess.undo();
+    const capturedSquare = reply.flags?.includes('e')
+      ? `${reply.to[0]}${reply.from[1]}`
+      : reply.to;
+    let severity = null;
+    let type = null;
+    for (const trigger of triggers) {
+      if (trigger.type === 'mate' && replyMate) {
+        severity = 100000; type = 'mate';
+      } else if ((trigger.type === 'trial-piece' || trigger.type === 'big-piece')
+        && reply.captured && capturedSquare === trigger.square) {
+        const recapture = seeCapture(nextFen, reply.to, mover);
+        const net = PIECE_VALUES_CP[reply.captured] + promotionBonus(reply)
+          - Math.max(0, recapture ?? 0);
+        if (net >= DANGER_NET_THRESHOLD_CP && net > (severity ?? -Infinity)) {
+          severity = net; type = trigger.type;
+        }
+      } else if (trigger.type === 'check' && replyCheck && severity === null) {
+        severity = 1; type = 'check';
+      }
+    }
+    if (severity !== null) {
+      matching.push({
+        from: reply.from, to: reply.to, promotion: reply.promotion,
+        uci: `${reply.from}${reply.to}${reply.promotion || ''}`,
+        severity, type,
+      });
+    }
+  }
+  if (!matching.length) return null;
+  const enginePick = engineUci ? matching.find((m) => m.uci === engineUci) : null;
+  if (enginePick) return enginePick;
+  return matching.sort((a, b) => b.severity - a.severity)[0];
+}
+
+// A response-arrow result is current only for the exact token, position and
+// trial move (including promotion) that requested it.
+export function isCurrentTrialResponse({ token, currentToken, stage, trialUci, responseUci, positionId, atPosition }) {
+  return Boolean(token) && token === currentToken && !token.cancelled
+    && stage === 'trial' && trialUci === responseUci && positionId === atPosition;
 }
 
 // Per-turn trial-preview limit: at most 3 distinct destinations per position.
@@ -319,6 +460,11 @@ export class TrialLimiter {
     return { ok: true, repeat: false, used: used.size };
   }
 
+  canUse(positionId, destination) {
+    const used = this.byPosition.get(positionId);
+    return !used || used.has(destination) || used.size < this.limit;
+  }
+
   usedCount(positionId) {
     return this.byPosition.get(positionId)?.size || 0;
   }
@@ -338,6 +484,11 @@ export function createTeachingState() {
     returnStage: 'candidates',
     responseArrow: null,
     responseText: '',
+    responseForUci: null,
+    responseTriggers: [],
+    trialFen: null,
+    trialInCheck: false,
+    trialExhausted: false,
     trialArrow: false,
   };
 }

@@ -20,6 +20,10 @@ export function defaultState() {
     // last choice. Human-vs-AI defaults on; two-player defaults off and is
     // locked per game (see game.teaching).
     teaching: true,
+    // Last two-player teaching choice; null = never chosen, defaults off.
+    // Kept apart from `teaching` so a two-player game does not overwrite the
+    // human-vs-AI preference (and vice versa).
+    twoTeaching: null,
     profiles: {
       dad: profileDefaults(1),
       son: profileDefaults(2),
@@ -85,14 +89,24 @@ export function sanitizeState(raw) {
   const fallback = defaultState();
   if (!raw || typeof raw !== 'object') return fallback;
   const game = sanitizeGame(raw.game, fallback.game);
+  const activeProfile = PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad';
   return {
     version: 1,
-    activeProfile: PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad',
+    activeProfile,
+    // Migration priority: current game's legacy setting, then the current
+    // user's legacy profile setting, then dad's as a last resort.
     teaching: typeof raw.teaching === 'boolean'
       ? raw.teaching
       : typeof raw.game?.hintEnabled === 'boolean'
         ? raw.game.hintEnabled
-        : raw.profiles?.dad?.hintEnabled !== false,
+        : typeof raw.profiles?.[activeProfile]?.hintEnabled === 'boolean'
+          ? raw.profiles[activeProfile].hintEnabled
+          : raw.profiles?.dad?.hintEnabled !== false,
+    twoTeaching: typeof raw.twoTeaching === 'boolean'
+      ? raw.twoTeaching
+      : typeof raw.game?.twoPlayerHintAllowed === 'boolean'
+        ? raw.game.twoPlayerHintAllowed
+        : null,
     profiles: {
       dad: sanitizeProfile(raw.profiles?.dad, fallback.profiles.dad),
       son: sanitizeProfile(raw.profiles?.son, fallback.profiles.son),
