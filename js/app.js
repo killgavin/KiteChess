@@ -22,6 +22,7 @@ import {
   isCurrentTrialResponse,
   selectCandidates,
   stageAfterTrialQuotaExceeded,
+  teachingStageText,
 } from './teaching.js';
 
 const $ = (id) => document.getElementById(id);
@@ -232,7 +233,13 @@ function refresh(animation = null) {
     selected,
     legalTargets,
     lastMove: game.lastMove(),
-    hint: teach.stage === 'trial' && !teach.trialArrow ? null : teach.arrow,
+    // No suggestion arrow over the trial preview board (it belongs to the
+    // real position and would point from the wrong squares); during a trial
+    // the suggestion is shown as PV text only.
+    hint: teach.stage === 'trial' ? null : teach.arrow,
+    // Quota exhausted inside the hint flow: destination dots mean "this tap
+    // really moves", so they get a distinct look from trial-preview dots.
+    directMove: teach.stage !== 'idle' && trialLimiter.exhausted(positionId()),
     dangers,
     dangerFlash,
     // Candidate rings only in the candidates stage; during a trial they
@@ -256,11 +263,12 @@ function refresh(animation = null) {
         : status.text;
   els.teachingLabel.textContent = `教學：${teachingOn() ? '開' : '關'}`;
   els.teachingLabel.classList.toggle('teaching-off', !teachingOn());
-  els.teachingStage.textContent = teach.stage === 'candidates'
-    ? '圈起來的棋子可以考慮，也可以選其他棋子試走'
-    : teach.stage === 'trial'
-      ? teach.responseText
-      : '';
+  els.teachingStage.textContent = teachingStageText({
+    stage: teach.stage,
+    used: trialLimiter.usedCount(positionId()),
+    limit: trialLimiter.limit,
+    responseText: teach.responseText,
+  });
   els.hintOutput.textContent = teach.stage === 'arrow' || teach.trialArrow ? teach.arrowText : '';
   renderPlayerBars();
   renderMoveList();
@@ -349,21 +357,20 @@ function syncControlStates() {
   if (locked && game.status().over) notes.push('本局已結束；教學勾選將套用到下一局，不改本局鎖定值。');
   els.settingsNote.textContent = notes.join(' ');
 
+  // Fixed slots: the five buttons never move or disappear, only enable and
+  // disable, so a remembered finger position never turns into the opposite
+  // action. "就走這步" is always slot 2, "取消提示" always slot 4, "悔棋"
+  // always slot 5.
   const inTrial = teach.stage === 'trial';
-  els.showHint.hidden = inTrial && teach.returnStage === 'arrow';
-  els.showHint.textContent = teach.stage === 'candidates' || inTrial
-    ? '看走法箭頭'
-    : teach.stage === 'arrow'
-      ? '關閉提示'
-      : '提示';
-  els.showHint.disabled = animating || (inTrial
-    ? teach.returnStage === 'arrow' || hintThinking
-    : !canRequestHint() && teach.stage !== 'arrow');
-  els.confirmTrial.hidden = !inTrial;
-  els.retryTrial.hidden = !inTrial;
-  els.cancelHint.hidden = teach.stage !== 'candidates';
-  els.undo.hidden = inTrial;
-  els.undo.disabled = game.moves.length === 0 || thinking || animating;
+  els.showHint.textContent = teach.stage === 'idle' ? '提示' : '看箭頭';
+  els.showHint.disabled = animating || hintThinking
+    || teach.stage === 'arrow'
+    || (inTrial && teach.trialArrow)
+    || (teach.stage === 'idle' && !canRequestHint());
+  els.confirmTrial.disabled = !inTrial;
+  els.retryTrial.disabled = !inTrial;
+  els.cancelHint.disabled = teach.stage === 'idle';
+  els.undo.disabled = inTrial || game.moves.length === 0 || thinking || animating;
   els.resign.disabled = game.status().over || game.moves.length === 0 || inTrial || animating;
   els.retryEngine.hidden = !engineFailed;
 }
@@ -480,9 +487,8 @@ function enterTrial(move) {
     teach.responseArrow = null;
     teach.responseText = '';
     teach.responseForUci = null;
-    setMessage(teach.stage === 'arrow'
-      ? '本回合試走預覽已用完；再點一次目的地即可正常走子。'
-      : '本回合試走預覽已用完；再點一次目的地即可正常走子，也可以按「看走法箭頭」。');
+    // No warning message to clean up later: the teaching bar derives the
+    // exhausted-quota guidance from state on every refresh.
     refresh();
     return;
   }
@@ -490,7 +496,9 @@ function enterTrial(move) {
   // Response searches do not set hintThinking; cancel by token presence.
   if (hintToken) cancelHintSearch();
   teach.trial = trialObject(move);
-  teach.trialArrow = false;
+  // Keep the suggestion PV visible during the trial when it was already
+  // shown (arrow stage, or "看箭頭" pressed during an earlier trial).
+  teach.trialArrow = teach.trialArrow || teach.returnStage === 'arrow';
   teach.stage = 'trial';
   teach.responseArrow = null;
   teach.responseText = '';
@@ -506,12 +514,9 @@ function enterTrial(move) {
   });
   teach.trialFen = evaluation?.fen || null;
   teach.trialInCheck = evaluation?.inCheck === true;
+  // Completing the last preview switches back to normal moves; the teaching
+  // bar (試走 3/3 已用完…) and the destination-dot colour say so.
   refresh();
-  if (limit.used >= trialLimiter.limit) {
-    // Completing the last preview switches back to normal moves: say so,
-    // because the next destination tap commits instead of previewing.
-    setMessage('本回合試走預覽已用完；可以就走這步，或點其他目的地直接正常走子。');
-  }
   if (evaluation?.triggers.length) {
     teach.responseTriggers = evaluation.triggers;
     teach.responseText = '對手可能這樣回…';
@@ -657,12 +662,17 @@ async function maybeAiMove() {
 function showArrow() {
   const best = teach.candidates[0];
   if (!best) return;
-  // The arrow belongs to the real position; leave the trial preview first so
-  // it is not drawn over the preview board.
-  if (teach.stage === 'trial') exitTrial();
   teach.arrow = { from: best.from, to: best.to, promotion: best.promotion };
   const pvSan = pvToSan(game.initialFen, game.moves, best.pv?.length ? best.pv : [best.move]);
   teach.arrowText = `建議：${pvSan}`;
+  if (teach.stage === 'trial') {
+    // Stay in the trial: show the suggestion as PV text for comparison
+    // instead of cancelling the preview and drawing another piece's arrow
+    // over it. The arrow itself appears after leaving the trial.
+    teach.trialArrow = true;
+    refresh();
+    return;
+  }
   teach.stage = 'arrow';
   teach.returnStage = 'arrow';
   teach.trialArrow = false;
@@ -670,11 +680,8 @@ function showArrow() {
 }
 
 async function requestHint() {
-  if (teach.stage === 'arrow') {
-    clearTeach();
-    refresh();
-    return;
-  }
+  // Closing the hint is always the fixed "取消提示" slot; this button never
+  // doubles as a cancel action.
   if (teach.stage === 'candidates' || teach.stage === 'trial') {
     showArrow();
     return;
@@ -845,13 +852,17 @@ els.confirmTrial.addEventListener('click', () => {
 });
 els.retryTrial.addEventListener('click', () => {
   if (teach.stage !== 'trial') return;
+  // Keep the piece selected with its destination dots, whichever stage the
+  // trial came from, so the next tap can directly try another destination.
   exitTrial();
-  selected = null;
-  legalTargets = [];
   refresh();
 });
 els.cancelHint.addEventListener('click', () => {
+  // One tap back to a clean idle state from any hint stage, trial included.
   clearTeach();
+  selected = null;
+  legalTargets = [];
+  setMessage('');
   refresh();
 });
 els.flip.addEventListener('click', () => {

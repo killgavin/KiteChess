@@ -13,6 +13,7 @@ import {
   seeCapture,
   selectCandidates,
   stageAfterTrialQuotaExceeded,
+  teachingStageText,
 } from '../js/teaching.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -331,4 +332,35 @@ test('quota refusal keeps arrow stage, trial falls back to return stage', () => 
   assert.equal(stageAfterTrialQuotaExceeded('candidates', 'arrow'), 'candidates');
   assert.equal(stageAfterTrialQuotaExceeded('trial', 'arrow'), 'arrow');
   assert.equal(stageAfterTrialQuotaExceeded('trial', 'candidates'), 'candidates');
+});
+
+test('teaching bar always shows trial quota inside the hint flow', () => {
+  assert.match(teachingStageText({ stage: 'candidates', used: 0 }), /試走 0\/3/);
+  assert.match(teachingStageText({ stage: 'candidates', used: 0 }), /不會真的走/);
+  assert.match(teachingStageText({ stage: 'arrow', used: 1 }), /試走 1\/3/);
+  assert.match(
+    teachingStageText({ stage: 'trial', used: 2, responseText: '對手可能這樣回' }),
+    /對手可能這樣回・試走 2\/3/,
+  );
+  // No response trigger: neutral wording, never claims the move is safe.
+  const quiet = teachingStageText({ stage: 'trial', used: 1 });
+  assert.match(quiet, /未發現立即威脅，可就走這步或換一步試・試走 1\/3/);
+  assert.doesNotMatch(quiet, /安全/);
+});
+
+test('exhausted quota guidance is state-derived and never lingers', () => {
+  for (const stage of ['candidates', 'arrow']) {
+    assert.equal(
+      teachingStageText({ stage, used: 3 }),
+      '試走 3/3 已用完，點目的地直接走子',
+    );
+  }
+  assert.match(
+    teachingStageText({ stage: 'trial', used: 3 }),
+    /試走 3\/3 已用完，點其他目的地直接走子/,
+  );
+  // Closing the hint, or the next turn starting, clears the guidance
+  // because it is recomputed from stage + quota on every refresh.
+  assert.equal(teachingStageText({ stage: 'idle', used: 3 }), '');
+  assert.match(teachingStageText({ stage: 'candidates', used: 0 }), /試走 0\/3/);
 });

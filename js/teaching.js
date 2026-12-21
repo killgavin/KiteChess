@@ -519,6 +519,26 @@ export function stageAfterTrialQuotaExceeded(currentStage, returnStage) {
   return currentStage === 'trial' ? returnStage : currentStage;
 }
 
+// Teaching-bar guidance text, derived purely from the current stage and
+// trial quota so it can never go stale: leaving the trial, closing the hint
+// or moving to the next turn recomputes it instead of leaving a warning
+// behind. The quota is always visible inside the hint flow, and once it is
+// exhausted the text says the next destination tap is a real move.
+export function teachingStageText({ stage, used = 0, limit = TRIAL_LIMIT_PER_TURN, responseText = '' }) {
+  if (stage === 'idle') return '';
+  const quota = `試走 ${used}/${limit}`;
+  const exhausted = used >= limit;
+  if (stage === 'trial') {
+    const lead = responseText || '未發現立即威脅，可就走這步或換一步試';
+    return exhausted
+      ? `${lead}・${quota} 已用完，點其他目的地直接走子`
+      : `${lead}・${quota}`;
+  }
+  if (exhausted) return `${quota} 已用完，點目的地直接走子`;
+  if (stage === 'arrow') return `點目的地可試走（不會真的走）・${quota}`;
+  return `點一隻棋子，再點目的地試走（不會真的走）・${quota}`;
+}
+
 export function clearTeachingState(state) {
   Object.assign(state, createTeachingState());
   return state;

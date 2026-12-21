@@ -48,6 +48,7 @@ export class BoardView {
     dangers = [],
     dangerFlash = false,
     candidateSquares = [],
+    directMove = false,
     trial = null,
     responseArrow = null,
     animation = null,
@@ -105,7 +106,12 @@ export class BoardView {
       if (trial?.from === square) button.classList.add('trial-from');
       if (trial?.to === square) button.classList.add('trial-to');
       const legal = legalBySquare.get(square);
-      if (legal) button.classList.add(legal.captured ? 'legal-capture' : 'legal-move');
+      if (legal) {
+        button.classList.add(legal.captured ? 'legal-capture' : 'legal-move');
+        // Trial quota exhausted: tapping a dot really moves, so the dots
+        // must not look like trial-preview dots.
+        if (directMove) button.classList.add('direct-move');
+      }
       button.setAttribute(
         'aria-label',
         `${square}${piece ? `，${piece.color === 'w' ? '白' : '黑'}${PIECE_NAMES[piece.type]}` : '，空格'}`,
