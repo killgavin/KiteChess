@@ -23,6 +23,11 @@
       <div class="player-bar" id="top-player"></div>
       <div id="board-root"></div>
       <div class="player-bar" id="bottom-player"></div>
+      <div class="quick-actions">
+        <button type="button" id="show-hint">建議步</button>
+        <button type="button" id="undo">悔棋</button>
+      </div>
+      <p id="hint-output" class="hint-output" aria-live="polite"></p>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <p id="message" class="message" role="alert"></p>
     </section>
@@ -66,12 +71,9 @@
         <div class="button-grid">
           <button type="button" id="new-game">開新局</button>
           <button type="button" id="flip-board">翻轉棋盤</button>
-          <button type="button" id="undo">悔棋</button>
           <button type="button" id="resign">認輸</button>
-          <button type="button" id="show-hint">建議步</button>
           <button type="button" id="retry-engine" hidden>重試引擎</button>
         </div>
-        <p id="hint-output" class="hint-output" aria-live="polite"></p>
       </section>
 
       <section class="card">

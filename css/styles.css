@@ -213,10 +213,28 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   stroke-linecap: round;
 }
 
+.quick-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+.quick-actions button {
+  border: 1px solid var(--accent);
+  border-radius: 11px;
+  padding: 0.7rem 0.75rem;
+  background: white;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+.quick-actions button:hover:not(:disabled) { background: #f3e4d3; }
+#show-hint { background: var(--accent); color: white; }
+#show-hint:hover:not(:disabled) { background: var(--accent-strong); }
+
 .status { margin: 0.75rem 0 0; font-weight: 700; }
 .message { min-height: 1.4rem; margin: 0.35rem 0 0; color: var(--danger); }
 .hint-note, .hint-output { color: var(--muted); line-height: 1.5; }
-.hint-output { min-height: 1.5rem; margin-bottom: 0; }
+.hint-output { min-height: 1.5rem; margin: 0.45rem 0 0; }
 
 label { display: grid; gap: 0.35rem; margin-bottom: 0.8rem; font-weight: 650; }
 select {
