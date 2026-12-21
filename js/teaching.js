@@ -498,6 +498,20 @@ export function createTeachingState() {
   };
 }
 
+// What choosing a destination means right now. Inside the hint flow with
+// trial quota left it is a trial preview; once the quota is exhausted the
+// hint flow is over for this turn and the same tap is a normal move (or a
+// normal promotion choice), even for a destination never previewed and even
+// after closing and reopening the hint. Gating on the stage alone instead
+// would refuse every new destination forever while letting already-tried
+// ones commit, which is backwards.
+export function destinationAction({ stage, limiter, positionId, promotion = false }) {
+  const inHintStage = stage === 'candidates' || stage === 'arrow' || stage === 'trial';
+  const inHintFlow = inHintStage && !limiter.exhausted(positionId);
+  if (promotion) return inHintFlow ? 'promotion-trial' : 'promotion-move';
+  return inHintFlow ? 'trial' : 'move';
+}
+
 // Stage to show when a trial is refused for quota: only an in-progress trial
 // falls back to its return stage; candidates/arrow keep their current stage
 // (a stale returnStage must not demote the arrow back to circled pieces).

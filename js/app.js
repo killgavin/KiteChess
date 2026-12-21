@@ -14,6 +14,7 @@ import {
   chooseResponseArrow,
   clearTeachingState,
   createTeachingState,
+  destinationAction,
   detectDangers,
   evaluateTrial,
   isCurrentTrialResponse,
@@ -409,22 +410,28 @@ function onSquareClick(square) {
 // A destination was chosen for the selected piece. Inside the hint flow this
 // is a trial preview; otherwise it is a normal two-tap move.
 function chooseDestination(targets) {
-  const inHintStage = teach.stage === 'candidates' || teach.stage === 'arrow' || teach.stage === 'trial';
   // Exhaustion lives in the limiter keyed by position, so closing and
   // reopening the hint in the same turn cannot re-enter the trial flow.
-  const inHintFlow = inHintStage && !trialLimiter.exhausted(positionId());
-  if (inHintStage && !trialLimiter.canUse(positionId(), targets[0].to)) {
-    // Quota check before the promotion dialog opens.
-    enterTrial(targets[0]);
-    return;
-  }
-  if (targets.some((move) => move.promotion)) {
-    pendingPromotion = { from: selected, to: targets[0].to, color: game.turn(), trial: inHintFlow };
+  // Once exhausted, choosing a destination is a normal move again — the
+  // quota must not refuse new destinations while tried ones commit.
+  const action = destinationAction({
+    stage: teach.stage,
+    limiter: trialLimiter,
+    positionId: positionId(),
+    promotion: targets.some((move) => move.promotion),
+  });
+  if (action === 'promotion-trial' || action === 'promotion-move') {
+    pendingPromotion = {
+      from: selected,
+      to: targets[0].to,
+      color: game.turn(),
+      trial: action === 'promotion-trial',
+    };
     openPromotionDialog();
     refresh();
     return;
   }
-  if (inHintFlow) enterTrial(targets[0]);
+  if (action === 'trial') enterTrial(targets[0]);
   else doMove({ from: selected, to: targets[0].to });
 }
 
@@ -493,6 +500,11 @@ function enterTrial(move) {
   teach.trialFen = evaluation?.fen || null;
   teach.trialInCheck = evaluation?.inCheck === true;
   refresh();
+  if (limit.used >= trialLimiter.limit) {
+    // Completing the last preview switches back to normal moves: say so,
+    // because the next destination tap commits instead of previewing.
+    setMessage('本回合試走預覽已用完；可以就走這步，或點其他目的地直接正常走子。');
+  }
   if (evaluation?.triggers.length) {
     teach.responseTriggers = evaluation.triggers;
     teach.responseText = '對手可能這樣回…';

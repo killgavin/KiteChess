@@ -6,6 +6,7 @@ import {
   chooseResponseArrow,
   clearTeachingState,
   createTeachingState,
+  destinationAction,
   detectDangers,
   evaluateTrial,
   isCurrentTrialResponse,
@@ -286,6 +287,43 @@ test('trial quota exhaustion survives closing and reopening the hint', () => {
   assert.equal(limiter.exhausted('other-pos'), false);
   limiter.clear();
   assert.equal(limiter.exhausted('pos'), false);
+});
+
+test('destination after three trials is a normal move, not a refusal', () => {
+  const limiter = new TrialLimiter();
+  const at = (stage, promotion = false) => destinationAction({
+    stage, limiter, positionId: 'pos', promotion,
+  });
+  // Quota left: hint stages preview, idle moves.
+  assert.equal(at('candidates'), 'trial');
+  assert.equal(at('arrow'), 'trial');
+  assert.equal(at('trial'), 'trial');
+  assert.equal(at('idle'), 'move');
+  assert.equal(at('candidates', true), 'promotion-trial');
+  for (const dest of ['e4', 'd4', 'c4']) limiter.tryUse('pos', dest);
+  // Exhausted: a never-tried destination commits normally from every hint
+  // stage, and a tried one behaves the same (no backwards refusal).
+  assert.equal(at('trial'), 'move');
+  assert.equal(at('candidates'), 'move');
+  assert.equal(at('arrow'), 'move');
+  assert.equal(at('candidates', true), 'promotion-move');
+  assert.equal(at('arrow', true), 'promotion-move');
+});
+
+test('exhausted quota stays normal-move after closing and reopening hint', () => {
+  const limiter = new TrialLimiter();
+  for (const dest of ['e4', 'd4', 'c4']) limiter.tryUse('pos', dest);
+  const teach = createTeachingState();
+  teach.stage = 'trial';
+  clearTeachingState(teach); // close hint
+  teach.stage = 'candidates'; // reopen hint in the same turn
+  assert.equal(destinationAction({
+    stage: teach.stage, limiter, positionId: 'pos',
+  }), 'move');
+  // A new position (next turn) previews again.
+  assert.equal(destinationAction({
+    stage: teach.stage, limiter, positionId: 'next-pos',
+  }), 'trial');
 });
 
 test('quota refusal keeps arrow stage, trial falls back to return stage', () => {
