@@ -1,0 +1,130 @@
+export const STORAGE_KEY = 'kite-chess:v1';
+export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+const PROFILE_IDS = ['dad', 'son'];
+
+function profileDefaults(level) {
+  return {
+    level,
+    mode: 'ai',
+    playerColor: 'w',
+    hintEnabled: true,
+    twoPlayerHintAllowed: false,
+    flipped: false,
+  };
+}
+
+export function defaultState() {
+  return {
+    version: 1,
+    activeProfile: 'dad',
+    profiles: {
+      dad: profileDefaults(1),
+      son: profileDefaults(2),
+    },
+    game: {
+      initialFen: START_FEN,
+      moves: [],
+      mode: 'ai',
+      playerColor: 'w',
+      level: 1,
+      profile: 'dad',
+      hintEnabled: true,
+      twoPlayerHintAllowed: false,
+      flipped: false,
+      resigned: null,
+      cooldown: 0,
+      started: false,
+    },
+  };
+}
+
+function clampLevel(value, fallback) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : fallback;
+}
+
+function sanitizeProfile(raw, fallback) {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  return {
+    level: clampLevel(raw.level, fallback.level),
+    mode: raw.mode === 'two' ? 'two' : 'ai',
+    playerColor: raw.playerColor === 'b' ? 'b' : 'w',
+    hintEnabled: raw.hintEnabled !== false,
+    twoPlayerHintAllowed: raw.twoPlayerHintAllowed === true,
+    flipped: raw.flipped === true,
+  };
+}
+
+function sanitizeGame(raw, fallback) {
+  if (!raw || typeof raw !== 'object') return { ...fallback, moves: [] };
+  const moves = Array.isArray(raw.moves)
+    ? raw.moves.filter((m) => typeof m === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m))
+    : [];
+  return {
+    initialFen: typeof raw.initialFen === 'string' && raw.initialFen.trim() ? raw.initialFen : START_FEN,
+    moves,
+    mode: raw.mode === 'two' ? 'two' : 'ai',
+    playerColor: raw.playerColor === 'b' ? 'b' : 'w',
+    level: clampLevel(raw.level, fallback.level),
+    profile: PROFILE_IDS.includes(raw.profile) ? raw.profile : 'dad',
+    hintEnabled: raw.hintEnabled !== false,
+    twoPlayerHintAllowed: raw.twoPlayerHintAllowed === true,
+    flipped: raw.flipped === true,
+    resigned: raw.resigned === 'w' || raw.resigned === 'b' ? raw.resigned : null,
+    cooldown: Number.isInteger(raw.cooldown) && raw.cooldown >= 0 && raw.cooldown <= 10 ? raw.cooldown : 0,
+    started: raw.started === true || moves.length > 0,
+  };
+}
+
+export function sanitizeState(raw) {
+  const fallback = defaultState();
+  if (!raw || typeof raw !== 'object') return fallback;
+  return {
+    version: 1,
+    activeProfile: PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad',
+    profiles: {
+      dad: sanitizeProfile(raw.profiles?.dad, fallback.profiles.dad),
+      son: sanitizeProfile(raw.profiles?.son, fallback.profiles.son),
+    },
+    game: sanitizeGame(raw.game, fallback.game),
+  };
+}
+
+export function loadState(storage = globalThis.localStorage) {
+  try {
+    const text = storage?.getItem(STORAGE_KEY);
+    if (!text) return defaultState();
+    return sanitizeState(JSON.parse(text));
+  } catch {
+    return defaultState();
+  }
+}
+
+export function saveState(state, storage = globalThis.localStorage) {
+  try {
+    storage?.setItem(STORAGE_KEY, JSON.stringify(sanitizeState(state)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function updateProfile(state, profileId, patch) {
+  if (!PROFILE_IDS.includes(profileId)) throw new Error(`unknown profile: ${profileId}`);
+  state.profiles[profileId] = sanitizeProfile(
+    { ...state.profiles[profileId], ...patch },
+    defaultState().profiles[profileId],
+  );
+  return state.profiles[profileId];
+}
+
+export function hintAllowedForGame(game) {
+  if (!game) return false;
+  if (game.mode === 'ai') return game.hintEnabled === true;
+  return game.twoPlayerHintAllowed === true;
+}
+
+export function twoPlayerHintLocked(game) {
+  return game?.mode === 'two' && game.started === true;
+}

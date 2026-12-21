@@ -1,0 +1,93 @@
+Third-Party Notices
+===================
+
+This local web application includes the third-party components below.
+No component is loaded from a runtime CDN; files are vendored in this
+project and pinned by version and SHA-256 where listed.
+
+1. chess.js
+-----------
+- Version: 1.4.0
+- Tag / gitHead: v1.4.0 / ce1ff9e9fc342984ff75ca475ab39f37888cb28a
+- Author: Jeff Hlywa
+- Source: https://github.com/jhlywa/chess.js
+- Package: https://registry.npmjs.org/chess.js/-/chess.js-1.4.0.tgz
+- License: BSD-2-Clause; see licenses/chess.js-LICENSE
+- Vendored file: vendor/chess.js (ESM build)
+- SHA-256: 76c7c34f0e2e9ab076521a5d6fe786a9cce537bb1b6f29d32a9c9970b5b232d2
+- npm tarball SHA-256: dce92e280439d7a16f645be94f22e6da50e579a1f3011d0a2381755bfe2c2ef7
+
+2. Stockfish / stockfish.js lite-single
+---------------------------------------
+- stockfish.js version: v19.0.2
+- stockfish.js commit: 6ab3d63f7fe06d609b113f1caff2eac039542843
+- Stockfish upstream: sf_19, commit edb0d9db6731067ec50ce619ff372b463bc4dd5d
+- Authors: Stockfish developers and contributors; WebAssembly packaging by
+  Nathan Rugg / Chess.com
+- Sources:
+  https://github.com/nmrugg/stockfish.js
+  https://github.com/official-stockfish/Stockfish
+- Release assets:
+  https://github.com/nmrugg/stockfish.js/releases/download/v19.0.2/stockfish-19-lite-single.js
+  https://github.com/nmrugg/stockfish.js/releases/download/v19.0.2/stockfish-19-lite-single.wasm
+- License: GNU General Public License v3.0; see licenses/GPL-3.0.txt
+- Vendored files:
+  vendor/stockfish-19-lite-single.js
+    SHA-256 2ecba87750dc4dbd47085c1975610980f0cedba87ebab2e47a91f43ba5c3404c
+  vendor/stockfish-19-lite-single.wasm
+    SHA-256 ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de
+- Build: Emscripten 6.0.9, node build.js --single-threaded --lite
+  (single-threaded; no cross-origin isolation required). The engine files
+  are unmodified release assets; only their location in this project differs.
+- Corresponding source: obtain the complete nmrugg/stockfish.js v19.0.2
+  source archive from https://github.com/nmrugg/stockfish.js/tree/v19.0.2
+  (including C++ source, Emscripten glue, build.js and build instructions),
+  together with the NNUE model below. Before any public deployment, provide
+  the corresponding source archive with the deployment rather than relying
+  only on an upstream homepage link.
+
+3. NNUE lite model embedded in the WASM
+---------------------------------------
+- Model: nn-61e7af4bb97d.nnue
+- Credited author: Chris Bao (sscg13)
+- Source: https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue
+- SHA-256: 61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b
+- License: treated as part of the Stockfish project under GPL-3.0; the model
+  file has no separate license file.
+- Supply-chain limitation: public information found during the PoC did not
+  establish Chris Bao's location, company, or control relationship. This
+  project therefore does NOT claim that non-mainland-China supply-chain
+  verification is complete. No inference is made from the author's name.
+
+4. Cburnett chess piece SVG artwork
+-----------------------------------
+- Author: Colin M. L. Burnett (Cburnett)
+- Source: Wikimedia Commons, files Chess_*t45.svg
+  Example: https://commons.wikimedia.org/wiki/File:Chess_klt45.svg
+- License choice used here: BSD license option offered by the author;
+  retain this copyright and attribution notice. Commons metadata also
+  displays CC BY-SA 3.0 for these files; the BSD option is the option
+  selected for this project, as recorded in the PoC report.
+- Vendored files: assets/pieces/Chess_*t45.svg (12 files, unmodified)
+- SHA-256:
+  Chess_bdt45.svg ba67da76ce919addc60ecb8b46801def073dd54149b2c038a2d07a16d904d5e4
+  Chess_blt45.svg 1d7beace24d455c923ee80d27125963eaf0287b956c5576dbf790c97ac0b97eb
+  Chess_kdt45.svg 025eea92e0ef8eb1fd06b1c58d0d112948f08bf66cea6b5d003659569949b41c
+  Chess_klt45.svg 56f55c784843b1ac272b8745d740aa2a3e6c585513ef889978916f88e5d0b70b
+  Chess_ndt45.svg 735cc58315b123a56632d4877a6b976c827481fa97bf9a5c8f459ec969bc2549
+  Chess_nlt45.svg 5486791207156f7ae8b8678187648df45085d726334c2862e73b077dea00641e
+  Chess_pdt45.svg 4413bf7c18a341f9723d97e6f92c985e30b6167b037e80842cea59b7541bb074
+  Chess_plt45.svg cc7de30708dcec8f4d593a89d10893d5f9c063682039a1c441e86c44cf2096db
+  Chess_qdt45.svg 70191a3fbc729ef629661e2419a66ab8024c49277aab8ccae3a5ef61372ab802
+  Chess_qlt45.svg b72b864e2a5b6c8f8afb7f260130c10e649ff063f4ef58190c00a35c56364327
+  Chess_rdt45.svg 6abf617a9e26902e0734d85897c9ca55e29d7be2928142aa21032c38967e34ba
+  Chess_rlt45.svg 4d42ab45afd862c704eb9b35317102d453a7a6b9b71d40f18958c8eadc829e4b
+
+License boundary note
+---------------------
+The engine runs in a Web Worker and this application communicates with it
+only through UCI text messages. That separation is an engineering boundary;
+it is not a guarantee of a legal license boundary. Before public
+deployment, decide the repository visibility and the license for the
+application's own code, and prepare the GPL corresponding-source package.
+This notice is an engineering compliance checklist, not legal advice.

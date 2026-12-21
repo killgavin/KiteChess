@@ -1,0 +1,1 @@
+{"name":"kite-chess-local","private":true,"scripts":{"start":"python3 -m http.server 8766","test":"node --test tests/*.test.mjs"},"type":"module"}

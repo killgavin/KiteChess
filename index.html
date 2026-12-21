@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>父子西洋棋</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1>父子西洋棋</h1>
+      <p>雙人同裝置，或跟電腦下棋</p>
+    </div>
+    <div class="profile-switch" role="group" aria-label="使用者">
+      <button type="button" id="profile-dad">爸爸</button>
+      <button type="button" id="profile-son">兒子</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="board-panel" aria-label="棋盤區">
+      <div class="player-bar" id="top-player"></div>
+      <div id="board-root"></div>
+      <div class="player-bar" id="bottom-player"></div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <p id="message" class="message" role="alert"></p>
+    </section>
+
+    <aside class="side-panel">
+      <section class="card">
+        <h2>對局設定</h2>
+        <label>
+          模式
+          <select id="mode-select">
+            <option value="ai">人機對弈</option>
+            <option value="two">雙人同裝置</option>
+          </select>
+        </label>
+        <label id="player-color-row">
+          人機執色
+          <select id="player-color-select">
+            <option value="w">執白</option>
+            <option value="b">執黑</option>
+          </select>
+        </label>
+        <label id="level-row">
+          電腦難度
+          <select id="level-select">
+            <option value="1">Lv1 入門</option>
+            <option value="2">Lv2 初級</option>
+            <option value="3">Lv3 中級</option>
+            <option value="4">Lv4 進階</option>
+            <option value="5">Lv5 挑戰</option>
+          </select>
+        </label>
+        <label class="check-row" id="hint-row">
+          <input type="checkbox" id="hint-enabled">
+          允許建議步
+        </label>
+        <label class="check-row" id="two-hint-row">
+          <input type="checkbox" id="two-hint-allowed">
+          雙人模式開局前允許提示
+        </label>
+        <p class="hint-note" id="settings-note"></p>
+        <div class="button-grid">
+          <button type="button" id="new-game">開新局</button>
+          <button type="button" id="flip-board">翻轉棋盤</button>
+          <button type="button" id="undo">悔棋</button>
+          <button type="button" id="resign">認輸</button>
+          <button type="button" id="show-hint">建議步</button>
+          <button type="button" id="retry-engine" hidden>重試引擎</button>
+        </div>
+        <p id="hint-output" class="hint-output" aria-live="polite"></p>
+      </section>
+
+      <section class="card">
+        <h2>走法紀錄</h2>
+        <ol id="move-list" class="move-list"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <div id="promotion-dialog" class="dialog-backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="promotion-title">
+      <h2 id="promotion-title">選擇升變棋子</h2>
+      <div class="promotion-options">
+        <button type="button" data-promotion="q">后</button>
+        <button type="button" data-promotion="r">車</button>
+        <button type="button" data-promotion="b">象</button>
+        <button type="button" data-promotion="n">馬</button>
+      </div>
+      <button type="button" id="promotion-cancel">取消</button>
+    </div>
+  </div>
+
+  <footer>
+    <span>本機網頁版；不提供手機安裝或離線功能。</span>
+    <a href="THIRD_PARTY_NOTICES">第三方授權聲明</a>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
