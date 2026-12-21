@@ -265,8 +265,10 @@ export class EngineClient {
   async searchNow(request) {
     await this.ensureReady();
     if (request.token?.cancelled) return { id: request.id, cancelled: true };
+    // Teaching hints always search at a fixed moderate strength (~0.5s),
+    // independent of the AI difficulty level.
     const cfg = request.hint
-      ? { movetime: 700, multipv: 1, skill: 20 }
+      ? { movetime: 500, multipv: request.multipv || 8, skill: 20 }
       : LEVELS[request.level] || LEVELS[1];
 
     this.send('setoption name UCI_LimitStrength value false');

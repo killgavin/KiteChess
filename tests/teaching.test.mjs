@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  TrialLimiter,
+  clearTeachingState,
+  createTeachingState,
+  detectDangers,
+  evaluateTrial,
+  seeCapture,
+  selectCandidates,
+} from '../js/teaching.js';
+
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+test('SEE: protected equal exchange is not a danger', () => {
+  // White knight d4 attacked by black knight e6, protected by pawn c3:
+  // Nxd4 cxd4 is an even trade, net 0.
+  const fen = '4k3/8/4n3/8/3N4/2P5/8/4K3 w - - 0 1';
+  assert.equal(seeCapture(fen, 'd4', 'b'), 0);
+  assert.deepEqual(detectDangers(fen, 'w'), []);
+});
+
+test('SEE: hanging knight is flagged', () => {
+  const fen = '4k3/8/4n3/8/3N4/8/8/4K3 w - - 0 1';
+  assert.equal(seeCapture(fen, 'd4', 'b'), 300);
+  const dangers = detectDangers(fen, 'w');
+  assert.equal(dangers.length, 1);
+  assert.equal(dangers[0].square, 'd4');
+  assert.equal(dangers[0].reason, 'net-loss');
+});
+
+test('queen attacked by a pawn is flagged even when protected', () => {
+  // Qd4 attacked by pawn e5, protected by pawn c3: exd4 cxd4 still nets 800.
+  const fen = '4k3/8/8/4p3/3Q4/2P5/8/4K3 w - - 0 1';
+  const dangers = detectDangers(fen, 'w');
+  assert.equal(dangers.length, 1);
+  assert.equal(dangers[0].square, 'd4');
+  assert.equal(dangers[0].net, 800);
+});
+
+test('pawns are not flagged unless promotion is imminent', () => {
+  // Pawn e4 attacked by pawn d5, undefended: not flagged.
+  const quiet = '4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1';
+  assert.deepEqual(detectDangers(quiet, 'w'), []);
+  // Pawn a7 attacked by rook a8, undefended: flagged (promotion imminent).
+  const imminent = 'r3k3/P7/8/8/8/8/8/4K3 w - - 0 1';
+  const dangers = detectDangers(imminent, 'w');
+  assert.equal(dangers.length, 1);
+  assert.equal(dangers[0].square, 'a7');
+});
+
+test('mate-in-one threat marks the king, most severe first, max two', () => {
+  // Black queen e2 + knight f4 threaten Qxg2#; white knight a3 also hangs
+  // to pawn b4. Mate threat must come first.
+  const fen = '6k1/8/8/8/1p3n2/N7/4qPPP/6K1 w - - 0 1';
+  const dangers = detectDangers(fen, 'w');
+  assert.ok(dangers.length >= 1 && dangers.length <= 2);
+  assert.equal(dangers[0].reason, 'mate-in-one');
+  assert.equal(dangers[0].square, 'g1');
+});
+
+test('no danger marks while in check', () => {
+  // White in check from queen e2; knight a3 also hangs but must not repeat.
+  const fen = '4k3/8/8/8/1p6/N7/4q3/4K3 w - - 0 1';
+  assert.deepEqual(detectDangers(fen, 'w'), []);
+});
+
+test('pinned attacker does not create a false danger', () => {
+  // Black knight e6 attacks Nd4 but is pinned to the king by bishop b3? Use
+  // rook pin: black rook e6 pinned by white rook e1 against king e8, white
+  // knight d4 attacked by the rook along the rank? Rook e6 attacks d6/e-file,
+  // not d4. Instead: black bishop d5 pinned by rook d1 vs king d8 attacks
+  // knight e4; capturing would expose the king, so no danger.
+  const fen = '3k4/8/8/3b4/4N3/8/8/3RK3 w - - 0 1';
+  assert.deepEqual(detectDangers(fen, 'w'), []);
+});
+
+test('candidates are never padded beyond the 100cp window', () => {
+  const candidates = [
+    { move: 'e2e4', multipv: 1, score: { type: 'cp', value: 100 }, pv: ['e2e4'] },
+    { move: 'd2d4', multipv: 2, score: { type: 'cp', value: -50 }, pv: ['d2d4'] },
+    { move: 'g1f3', multipv: 3, score: { type: 'cp', value: 50 }, pv: ['g1f3'] },
+  ];
+  const picked = selectCandidates(candidates, START, []);
+  assert.deepEqual(picked.map((c) => c.square), ['e2', 'g1']);
+
+  const onlyBest = selectCandidates([
+    { move: 'e2e4', multipv: 1, score: { type: 'cp', value: 300 }, pv: ['e2e4'] },
+    { move: 'd2d4', multipv: 2, score: { type: 'cp', value: 100 }, pv: ['d2d4'] },
+  ], START, []);
+  assert.equal(onlyBest.length, 1);
+  assert.equal(onlyBest[0].square, 'e2');
+});
+
+test('candidates dedupe by starting square and cap at three', () => {
+  const candidates = [
+    { move: 'e2e4', multipv: 1, score: { type: 'cp', value: 50 }, pv: ['e2e4'] },
+    { move: 'e2e3', multipv: 2, score: { type: 'cp', value: 45 }, pv: ['e2e3'] },
+    { move: 'd2d4', multipv: 3, score: { type: 'cp', value: 40 }, pv: ['d2d4'] },
+    { move: 'g1f3', multipv: 4, score: { type: 'cp', value: 35 }, pv: ['g1f3'] },
+    { move: 'b1c3', multipv: 5, score: { type: 'cp', value: 30 }, pv: ['b1c3'] },
+  ];
+  const picked = selectCandidates(candidates, START, []);
+  assert.equal(picked.length, 3);
+  assert.equal(new Set(picked.map((c) => c.square)).size, 3);
+  assert.equal(picked[0].square, 'e2');
+});
+
+test('candidate that resolves danger is preferred over positional move', () => {
+  // Knight d4 hangs to pawn e5. Candidates: positional a2a3 (best score),
+  // Nd4-b3 escaping, positional h2h3. Escape must be circled.
+  const fen = '4k3/8/8/4p3/3N4/8/P6P/4K3 w - - 0 1';
+  const dangers = detectDangers(fen, 'w');
+  assert.equal(dangers[0].square, 'd4');
+  const candidates = [
+    { move: 'a2a3', multipv: 1, score: { type: 'cp', value: 0 }, pv: ['a2a3'] },
+    { move: 'h2h3', multipv: 2, score: { type: 'cp', value: -10 }, pv: ['h2h3'] },
+    { move: 'd4b3', multipv: 3, score: { type: 'cp', value: -20 }, pv: ['d4b3'] },
+  ];
+  const picked = selectCandidates(candidates, fen, dangers);
+  assert.ok(picked.some((c) => c.square === 'd4'));
+});
+
+test('trial limiter allows 3 distinct destinations, repeats are free', () => {
+  const limiter = new TrialLimiter();
+  assert.equal(limiter.tryUse('pos1', 'e4').ok, true);
+  assert.equal(limiter.tryUse('pos1', 'e4').ok, true);
+  assert.equal(limiter.tryUse('pos1', 'd4').ok, true);
+  assert.equal(limiter.tryUse('pos1', 'c4').ok, true);
+  assert.equal(limiter.tryUse('pos1', 'b4').ok, false);
+  assert.equal(limiter.tryUse('pos1', 'e4').ok, true);
+  assert.equal(limiter.tryUse('pos2', 'b4').ok, true);
+  limiter.clear();
+  assert.equal(limiter.tryUse('pos1', 'b4').ok, true);
+});
+
+test('trial trigger: trial piece hangs', () => {
+  // Ng1-f3 walks into pawn e4, undefended.
+  const fen = '4k3/8/8/8/4p3/8/8/4K1N1 w - - 0 1';
+  const result = evaluateTrial(fen, 'g1f3');
+  assert.ok(result.triggers.some((t) => t.type === 'trial-piece'));
+});
+
+test('trial trigger: quiet opening move has no trigger', () => {
+  const result = evaluateTrial(START, 'e2e4');
+  assert.deepEqual(result.triggers, []);
+});
+
+test('trial trigger: allows checkmate', () => {
+  // After f3 e5, trial g4 allows Qh4#.
+  const fen = 'rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2';
+  const result = evaluateTrial(fen, 'g2g4');
+  assert.ok(result.triggers.some((t) => t.type === 'mate'));
+});
+
+test('trial trigger: other big piece left hanging', () => {
+  // Queen d4 hangs to pawn e5; trial a2a3 ignores it.
+  const fen = '4k3/8/8/4p3/3Q4/8/P7/4K3 w - - 0 1';
+  const result = evaluateTrial(fen, 'a2a3');
+  assert.ok(result.triggers.some((t) => t.type === 'big-piece' && t.square === 'd4'));
+});
+
+test('trial trigger: opponent can give check', () => {
+  // Trial pawn h2h3; black queen d8 can check along... use rook e8 vs pawn
+  // shield: white pawn e2 trial e2e3 still blocks. Instead queen h4 threat:
+  // pawn g2 trial g2g3, queen h4xg3+ is check (king e1? no). Use king g1:
+  // white Kg1 pawns f2 g2 h2, black Qd4; trial h2h3 allows Qd1+? Rook f1
+  // absent, Qd1+ Kh2 forced... queen d4-d1 check along rank.
+  const fen = '6k1/8/8/8/3q4/8/5PPP/6K1 w - - 0 1';
+  const result = evaluateTrial(fen, 'h2h3');
+  assert.ok(result.triggers.some((t) => t.type === 'check' || t.type === 'mate'));
+});
+
+test('trial that gives checkmate has no trigger', () => {
+  const mate = evaluateTrial(
+    'rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2',
+    'd8h4',
+  );
+  assert.deepEqual(mate.triggers, []);
+});
+
+test('teaching state clears fully', () => {
+  const state = createTeachingState();
+  state.stage = 'trial';
+  state.candidates = [{ square: 'e2' }];
+  state.trial = { from: 'e2', to: 'e4' };
+  state.arrow = { from: 'e2', to: 'e4' };
+  state.responseArrow = { from: 'e7', to: 'e5' };
+  clearTeachingState(state);
+  assert.deepEqual(state, createTeachingState());
+});

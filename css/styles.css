@@ -338,3 +338,85 @@ footer a { color: var(--accent-strong); }
 @media (prefers-reduced-motion: reduce) {
   .piece-ghost { transition: none; }
 }
+
+/* Teaching mode */
+.teaching-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 1.9rem;
+  margin-top: 0.35rem;
+}
+.teaching-label {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.18rem 0.65rem;
+  background: white;
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.teaching-label.teaching-off { color: var(--muted); }
+.teaching-stage { color: var(--muted); font-size: 0.92rem; }
+
+.quick-actions {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+.quick-actions button[hidden] { display: none; }
+#confirm-trial { background: var(--accent); color: white; }
+#confirm-trial:hover:not(:disabled) { background: var(--accent-strong); }
+
+.candidate-ring {
+  position: absolute;
+  inset: 5%;
+  z-index: 3;
+  border: 4px solid rgba(38, 111, 63, 0.9);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.danger-badge {
+  position: absolute;
+  top: 2%;
+  right: 2%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 34%;
+  height: 34%;
+  background: var(--danger);
+  color: white;
+  font-weight: 900;
+  font-size: clamp(0.7rem, 2.6vw, 1.05rem);
+  line-height: 1;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  padding-top: 22%;
+  pointer-events: none;
+}
+.danger-badge.danger-flash { animation: danger-flash 0.9s ease-in-out 1; }
+@keyframes danger-flash {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  35% { transform: scale(1.45); opacity: 0.55; }
+  65% { transform: scale(1.2); opacity: 1; }
+}
+
+.square.trial-to::before {
+  content: "";
+  position: absolute;
+  inset: 3%;
+  z-index: 3;
+  border: 3px dashed var(--accent-strong);
+  border-radius: 8px;
+  pointer-events: none;
+}
+.square.trial-from { box-shadow: inset 0 0 0 999px rgba(109, 76, 47, 0.28); }
+.piece.trial-piece { opacity: 0.55; }
+
+.response-arrow { color: rgba(179, 38, 30, 0.9); }
+.response-arrow line { stroke-dasharray: 0.14 0.09; }
+
+@media (prefers-reduced-motion: reduce) {
+  .danger-badge.danger-flash { animation: none; }
+}

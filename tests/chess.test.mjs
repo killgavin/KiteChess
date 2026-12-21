@@ -12,10 +12,10 @@ import {
 import { GameController, pvToSan } from '../js/game.js';
 import {
   defaultState,
-  hintAllowedForGame,
   loadState,
   sanitizeState,
-  twoPlayerHintLocked,
+  teachingEnabledForGame,
+  twoPlayerTeachingLocked,
   updateProfile,
 } from '../js/storage.js';
 
@@ -100,24 +100,45 @@ test('PV converts to SAN', () => {
 test('profile settings are isolated and bad storage resets safely', () => {
   const state = defaultState();
   assert.equal(state.profiles.dad.level, 1);
-  updateProfile(state, 'dad', { level: 4, hintEnabled: false });
+  updateProfile(state, 'dad', { level: 4 });
   assert.equal(state.profiles.dad.level, 4);
   assert.equal(state.profiles.son.level, 2);
-  assert.equal(state.profiles.son.hintEnabled, true);
+  // Teaching mode is one global setting, not per profile.
+  assert.equal(state.teaching, true);
+  assert.equal('hintEnabled' in state.profiles.dad, false);
 
   const brokenStorage = { getItem: () => '{broken json' };
   assert.equal(loadState(brokenStorage).profiles.dad.level, 1);
   assert.equal(sanitizeState({ profiles: { dad: { level: 99 } } }).profiles.dad.level, 1);
 });
 
-test('two-player hint permission locks after game starts', () => {
-  const game = { mode: 'two', started: false, twoPlayerHintAllowed: false, hintEnabled: true };
-  assert.equal(hintAllowedForGame(game), false);
-  assert.equal(twoPlayerHintLocked(game), false);
+test('two-player teaching locks after game starts', () => {
+  const game = { mode: 'two', started: false, teaching: false };
+  assert.equal(teachingEnabledForGame(game), false);
+  assert.equal(twoPlayerTeachingLocked(game), false);
   game.started = true;
-  assert.equal(twoPlayerHintLocked(game), true);
-  assert.equal(hintAllowedForGame({ ...game, twoPlayerHintAllowed: true }), true);
-  assert.equal(hintAllowedForGame({ mode: 'ai', hintEnabled: false }), false);
+  assert.equal(twoPlayerTeachingLocked(game), true);
+  assert.equal(teachingEnabledForGame({ ...game, teaching: true }), true);
+  assert.equal(teachingEnabledForGame({ mode: 'ai', teaching: false }), false);
+});
+
+test('legacy hint settings migrate to teaching mode', () => {
+  const aiSave = sanitizeState({
+    profiles: { dad: { level: 1, hintEnabled: false } },
+    game: { mode: 'ai', hintEnabled: false, moves: [] },
+  });
+  assert.equal(aiSave.teaching, false);
+  assert.equal(aiSave.game.teaching, false);
+
+  const twoSave = sanitizeState({
+    game: { mode: 'two', twoPlayerHintAllowed: true, started: true, moves: ['e2e4'] },
+  });
+  assert.equal(twoSave.game.teaching, true);
+  assert.equal(twoPlayerTeachingLocked(twoSave.game), true);
+
+  const fresh = sanitizeState(null);
+  assert.equal(fresh.teaching, true);
+  assert.equal(fresh.game.teaching, true);
 });
 
 test('board coordinates flip correctly', () => {

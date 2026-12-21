@@ -23,8 +23,15 @@
       <div class="player-bar" id="top-player"></div>
       <div id="board-root"></div>
       <div class="player-bar" id="bottom-player"></div>
+      <div class="teaching-bar">
+        <span id="teaching-label" class="teaching-label">教學：開</span>
+        <span id="teaching-stage" class="teaching-stage"></span>
+      </div>
       <div class="quick-actions">
-        <button type="button" id="show-hint">建議步</button>
+        <button type="button" id="show-hint">提示</button>
+        <button type="button" id="confirm-trial" hidden>就走這步</button>
+        <button type="button" id="retry-trial" hidden>換一步試</button>
+        <button type="button" id="cancel-hint" hidden>取消提示</button>
         <button type="button" id="undo">悔棋</button>
       </div>
       <p id="hint-output" class="hint-output" aria-live="polite"></p>
@@ -59,13 +66,9 @@
             <option value="5">Lv5 挑戰</option>
           </select>
         </label>
-        <label class="check-row" id="hint-row">
-          <input type="checkbox" id="hint-enabled">
-          允許建議步
-        </label>
-        <label class="check-row" id="two-hint-row">
-          <input type="checkbox" id="two-hint-allowed">
-          雙人模式開局前允許提示
+        <label class="check-row" id="teaching-row">
+          <input type="checkbox" id="teaching-enabled">
+          教學模式（危險提醒＋提示）
         </label>
         <p class="hint-note" id="settings-note"></p>
         <div class="button-grid">

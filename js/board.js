@@ -45,9 +45,16 @@ export class BoardView {
     legalTargets = [],
     lastMove = null,
     hint = null,
+    dangers = [],
+    dangerFlash = false,
+    candidateSquares = [],
+    trial = null,
+    responseArrow = null,
     animation = null,
     interactive = true,
   }) {
+    const dangerBySquare = new Map(dangers.map((danger) => [danger.square, danger]));
+    const candidateSet = new Set(candidateSquares);
     if (this.animationTimer) clearTimeout(this.animationTimer);
     const legalBySquare = new Map(legalTargets.map((move) => [move.to, move]));
     const status = game.status();
@@ -70,7 +77,15 @@ export class BoardView {
 
     for (const square of orderedSquares(flipped)) {
       const { row, col } = squareToCoords(square, flipped);
-      const piece = game.pieceAt(square);
+      // Trial preview: the piece is shown on its destination (translucent,
+      // dashed frame) and removed from its origin; castling rook and the
+      // en-passant captured pawn are adjusted too. The real game is untouched.
+      let piece = game.pieceAt(square);
+      if (trial) {
+        if (square === trial.from || square === trial.capturedSquare || square === trial.rookFrom) piece = null;
+        else if (square === trial.to) piece = trial.piece;
+        else if (square === trial.rookTo) piece = trial.rookPiece;
+      }
       const button = document.createElement('button');
       button.type = 'button';
       button.className = `square ${(row + col) % 2 === 0 ? 'light' : 'dark'}`;
@@ -80,6 +95,9 @@ export class BoardView {
       if (lastMove?.from === square) button.classList.add('last-from');
       if (lastMove?.to === square) button.classList.add('last-to');
       if (square === checkSquare) button.classList.add('in-check');
+      if (candidateSet.has(square)) button.classList.add('candidate-piece');
+      if (trial?.from === square) button.classList.add('trial-from');
+      if (trial?.to === square) button.classList.add('trial-to');
       const legal = legalBySquare.get(square);
       if (legal) button.classList.add(legal.captured ? 'legal-capture' : 'legal-move');
       button.setAttribute(
@@ -103,17 +121,37 @@ export class BoardView {
       if (piece) {
         const img = document.createElement('img');
         img.className = 'piece';
+        if (trial && (square === trial.to || square === trial.rookTo)) img.classList.add('trial-piece');
         img.src = pieceImage(piece);
         img.alt = '';
         img.draggable = false;
         if (animation?.to === square) img.classList.add('piece-hidden-for-animation');
         button.append(img);
       }
+      if (candidateSet.has(square)) {
+        const ring = document.createElement('span');
+        ring.className = 'candidate-ring';
+        ring.setAttribute('aria-hidden', 'true');
+        button.append(ring);
+      }
+      const danger = dangerBySquare.get(square);
+      if (danger) {
+        // Shape + colour double marking: a triangular "!" badge, not colour alone.
+        const badge = document.createElement('span');
+        badge.className = `danger-badge${dangerFlash ? ' danger-flash' : ''}`;
+        badge.textContent = '!';
+        badge.setAttribute('aria-hidden', 'true');
+        button.append(badge);
+        button.setAttribute('aria-label', `${button.getAttribute('aria-label')}，有危險`);
+      }
       board.append(button);
     }
 
     wrap.append(board);
-    if (hint?.from && hint?.to) wrap.append(this.createArrow(hint.from, hint.to, flipped));
+    if (hint?.from && hint?.to) wrap.append(this.createArrow(hint.from, hint.to, flipped, 'hint-arrow', 'hint-arrow-head'));
+    if (responseArrow?.from && responseArrow?.to) {
+      wrap.append(this.createArrow(responseArrow.from, responseArrow.to, flipped, 'response-arrow', 'response-arrow-head'));
+    }
     this.root.append(wrap);
 
     if (animation?.from && animation?.to && animation.piece) {
@@ -121,16 +159,16 @@ export class BoardView {
     }
   }
 
-  createArrow(from, to, flipped) {
+  createArrow(from, to, flipped, className = 'hint-arrow', markerId = 'hint-arrow-head') {
     const a = squareToCoords(from, flipped);
     const b = squareToCoords(to, flipped);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.classList.add('hint-arrow');
+    svg.classList.add('hint-arrow', className);
     svg.setAttribute('viewBox', '0 0 8 8');
     svg.setAttribute('aria-hidden', 'true');
     const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
     const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-    marker.setAttribute('id', 'hint-arrow-head');
+    marker.setAttribute('id', markerId);
     marker.setAttribute('markerWidth', '0.42');
     marker.setAttribute('markerHeight', '0.42');
     marker.setAttribute('refX', '0.32');
@@ -146,7 +184,7 @@ export class BoardView {
     line.setAttribute('y1', String(a.row + 0.5));
     line.setAttribute('x2', String(b.col + 0.5));
     line.setAttribute('y2', String(b.row + 0.5));
-    line.setAttribute('marker-end', 'url(#hint-arrow-head)');
+    line.setAttribute('marker-end', `url(#${markerId})`);
     svg.append(defs, line);
     return svg;
   }

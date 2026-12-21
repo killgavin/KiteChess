@@ -8,8 +8,6 @@ function profileDefaults(level) {
     level,
     mode: 'ai',
     playerColor: 'w',
-    hintEnabled: true,
-    twoPlayerHintAllowed: false,
     flipped: false,
   };
 }
@@ -18,6 +16,10 @@ export function defaultState() {
   return {
     version: 1,
     activeProfile: 'dad',
+    // Teaching mode is one global setting (not per profile): remember the
+    // last choice. Human-vs-AI defaults on; two-player defaults off and is
+    // locked per game (see game.teaching).
+    teaching: true,
     profiles: {
       dad: profileDefaults(1),
       son: profileDefaults(2),
@@ -29,8 +31,7 @@ export function defaultState() {
       playerColor: 'w',
       level: 1,
       profile: 'dad',
-      hintEnabled: true,
-      twoPlayerHintAllowed: false,
+      teaching: true,
       flipped: false,
       resigned: null,
       cooldown: 0,
@@ -50,8 +51,6 @@ function sanitizeProfile(raw, fallback) {
     level: clampLevel(raw.level, fallback.level),
     mode: raw.mode === 'two' ? 'two' : 'ai',
     playerColor: raw.playerColor === 'b' ? 'b' : 'w',
-    hintEnabled: raw.hintEnabled !== false,
-    twoPlayerHintAllowed: raw.twoPlayerHintAllowed === true,
     flipped: raw.flipped === true,
   };
 }
@@ -68,8 +67,13 @@ function sanitizeGame(raw, fallback) {
     playerColor: raw.playerColor === 'b' ? 'b' : 'w',
     level: clampLevel(raw.level, fallback.level),
     profile: PROFILE_IDS.includes(raw.profile) ? raw.profile : 'dad',
-    hintEnabled: raw.hintEnabled !== false,
-    twoPlayerHintAllowed: raw.twoPlayerHintAllowed === true,
+    // Migrate the pre-teaching-mode hint settings: AI games used
+    // hintEnabled, two-player games used twoPlayerHintAllowed (locked).
+    teaching: typeof raw.teaching === 'boolean'
+      ? raw.teaching
+      : raw.mode === 'two'
+        ? raw.twoPlayerHintAllowed === true
+        : raw.hintEnabled !== false,
     flipped: raw.flipped === true,
     resigned: raw.resigned === 'w' || raw.resigned === 'b' ? raw.resigned : null,
     cooldown: Number.isInteger(raw.cooldown) && raw.cooldown >= 0 && raw.cooldown <= 10 ? raw.cooldown : 0,
@@ -80,14 +84,20 @@ function sanitizeGame(raw, fallback) {
 export function sanitizeState(raw) {
   const fallback = defaultState();
   if (!raw || typeof raw !== 'object') return fallback;
+  const game = sanitizeGame(raw.game, fallback.game);
   return {
     version: 1,
     activeProfile: PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad',
+    teaching: typeof raw.teaching === 'boolean'
+      ? raw.teaching
+      : typeof raw.game?.hintEnabled === 'boolean'
+        ? raw.game.hintEnabled
+        : raw.profiles?.dad?.hintEnabled !== false,
     profiles: {
       dad: sanitizeProfile(raw.profiles?.dad, fallback.profiles.dad),
       son: sanitizeProfile(raw.profiles?.son, fallback.profiles.son),
     },
-    game: sanitizeGame(raw.game, fallback.game),
+    game,
   };
 }
 
@@ -119,12 +129,10 @@ export function updateProfile(state, profileId, patch) {
   return state.profiles[profileId];
 }
 
-export function hintAllowedForGame(game) {
-  if (!game) return false;
-  if (game.mode === 'ai') return game.hintEnabled === true;
-  return game.twoPlayerHintAllowed === true;
+export function teachingEnabledForGame(game) {
+  return game?.teaching === true;
 }
 
-export function twoPlayerHintLocked(game) {
+export function twoPlayerTeachingLocked(game) {
   return game?.mode === 'two' && game.started === true;
 }
