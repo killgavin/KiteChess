@@ -953,3 +953,32 @@ if (loadMessage) setMessage(loadMessage);
 persist();
 refresh();
 maybeAiMove();
+
+// ---------- PWA：Service Worker 註冊與安裝按鈕 ----------
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('./sw.js').catch(() => {
+      // 註冊失敗不影響對弈（例如本機 file:// 開啟）
+    });
+  });
+}
+
+let deferredInstall = null;
+const installBtn = $('install-app');
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstall = event;
+  installBtn.hidden = false;
+});
+installBtn.addEventListener('click', () => {
+  if (!deferredInstall) return;
+  const promptEvent = deferredInstall;
+  deferredInstall = null;
+  installBtn.hidden = true;
+  void promptEvent.prompt();
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstall = null;
+  installBtn.hidden = true;
+});

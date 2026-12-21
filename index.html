@@ -3,7 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6d4c2f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="西洋棋">
   <title>父子西洋棋</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -76,6 +84,7 @@
           <button type="button" id="flip-board">翻轉棋盤</button>
           <button type="button" id="resign">認輸</button>
           <button type="button" id="retry-engine" hidden>重試引擎</button>
+          <button type="button" id="install-app" hidden>安裝到主畫面</button>
         </div>
       </section>
 
@@ -100,7 +109,7 @@
   </div>
 
   <footer>
-    <span>本機網頁版；不提供手機安裝或離線功能。</span>
+    <span>個人用網頁版；可安裝到主畫面，離線也能下。</span>
     <a href="THIRD_PARTY_NOTICES">第三方授權聲明</a>
   </footer>
 
