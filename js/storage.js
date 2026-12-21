@@ -146,6 +146,43 @@ export function updateProfile(state, profileId, patch) {
   return state.profiles[profileId];
 }
 
+// Changing the active profile's level only touches the saved game when the
+// game belongs to that profile; adjusting the other person's level saves
+// their preference for their next game and leaves the current game alone.
+export function applyLevelChange(state, level) {
+  updateProfile(state, state.activeProfile, { level });
+  if (state.game.mode === 'ai' && state.game.profile === state.activeProfile) {
+    state.game.level = state.profiles[state.activeProfile].level;
+    return 'current';
+  }
+  return 'next';
+}
+
+// Apply a teaching checkbox change. Returns where the choice landed:
+// 'current' (this game), 'next' (preference for the next game only), or
+// 'ignored' (locked two-player game still in progress). Adjusting settings
+// while the other profile is active never changes the current AI game.
+export function applyTeachingChange(state, pendingMode, value, { over = false } = {}) {
+  if (pendingMode !== state.game.mode) {
+    if (pendingMode === 'two') state.twoTeaching = value;
+    else state.teaching = value;
+    return 'next';
+  }
+  if (twoPlayerTeachingLocked(state.game)) {
+    if (!over) return 'ignored';
+    state.twoTeaching = value;
+    return 'next';
+  }
+  if (state.game.mode === 'ai' && state.activeProfile !== state.game.profile) {
+    state.teaching = value;
+    return 'next';
+  }
+  state.game.teaching = value;
+  if (pendingMode === 'two') state.twoTeaching = value;
+  else state.teaching = value;
+  return 'current';
+}
+
 export function teachingEnabledForGame(game) {
   return game?.teaching === true;
 }

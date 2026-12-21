@@ -11,6 +11,8 @@ import {
 } from '../js/engine.js';
 import { GameController, pvToSan } from '../js/game.js';
 import {
+  applyLevelChange,
+  applyTeachingChange,
   defaultState,
   loadState,
   sanitizeState,
@@ -110,6 +112,39 @@ test('profile settings are isolated and bad storage resets safely', () => {
   const brokenStorage = { getItem: () => '{broken json' };
   assert.equal(loadState(brokenStorage).profiles.dad.level, 1);
   assert.equal(sanitizeState({ profiles: { dad: { level: 99 } } }).profiles.dad.level, 1);
+});
+
+test('adjusting the other profile never changes the current game', () => {
+  // Dad's Lv1 AI game in progress, teaching on.
+  const state = defaultState();
+  state.game.moves = ['e2e4', 'e7e5'];
+  state.game.started = true;
+  assert.equal(state.game.profile, 'dad');
+  assert.equal(state.game.level, 1);
+  assert.equal(state.game.teaching, true);
+
+  // Switch to son (no new game), set son to Lv5 and teaching off: only
+  // son's preference / the next game's preference may change.
+  state.activeProfile = 'son';
+  assert.equal(applyLevelChange(state, 5), 'next');
+  assert.equal(state.profiles.son.level, 5);
+  assert.equal(state.game.level, 1);
+  assert.equal(applyTeachingChange(state, 'ai', false), 'next');
+  assert.equal(state.teaching, false);
+  assert.equal(state.game.teaching, true);
+
+  // Reload: dad's menu still Lv1 and the saved game is still Lv1/teaching on.
+  state.activeProfile = 'dad';
+  const reloaded = sanitizeState(JSON.parse(JSON.stringify(state)));
+  assert.equal(reloaded.profiles.dad.level, 1);
+  assert.equal(reloaded.game.level, 1);
+  assert.equal(reloaded.game.teaching, true);
+
+  // The game owner adjusting their own settings still applies immediately.
+  assert.equal(applyLevelChange(state, 3), 'current');
+  assert.equal(state.game.level, 3);
+  assert.equal(applyTeachingChange(state, 'ai', false), 'current');
+  assert.equal(state.game.teaching, false);
 });
 
 test('two-player teaching locks after game starts', () => {

@@ -2,6 +2,8 @@ import { BoardView, pieceImage } from './board.js';
 import { EngineClient, LEVELS } from './engine.js';
 import { GameController, parseUci, pvToSan } from './game.js';
 import {
+  applyLevelChange,
+  applyTeachingChange,
   defaultState,
   loadState,
   saveState,
@@ -146,6 +148,11 @@ function pendingTeachingValue() {
     // preference without touching the finished game's locked value.
     if (pending.mode === 'two' && twoPlayerTeachingLocked(state.game) && game.status().over) {
       return pendingTeaching !== null ? pendingTeaching : (state.twoTeaching ?? state.game.teaching);
+    }
+    // The other profile is active: the checkbox edits the next game's
+    // preference, not the current game's teaching value.
+    if (pending.mode === 'ai' && state.activeProfile !== state.game.profile) {
+      return pendingTeaching !== null ? pendingTeaching : state.teaching;
     }
     return state.game.teaching;
   }
@@ -886,9 +893,9 @@ for (const element of [els.mode, els.playerColor]) {
 }
 
 els.level.addEventListener('change', () => {
-  const level = Number(els.level.value);
-  updateProfile(state, state.activeProfile, { level });
-  if (state.game.mode === 'ai') state.game.level = level;
+  // Only the game owner's level change applies to the current game;
+  // adjusting the other person's level saves their preference only.
+  applyLevelChange(state, Number(els.level.value));
   persist();
   refresh();
 });
@@ -896,34 +903,18 @@ els.level.addEventListener('change', () => {
 els.teachingEnabled.addEventListener('change', () => {
   const pending = pendingSettings();
   const value = els.teachingEnabled.checked;
-  if (pending.mode !== state.game.mode) {
-    // Choice for the next game only; the current game is untouched. Save it
-    // to that mode's preference right away so a reload does not lose it.
-    pendingTeaching = value;
-    if (pending.mode === 'two') state.twoTeaching = value;
-    else state.teaching = value;
-    persist();
-    refresh();
-    return;
+  // Where the choice lands (current game vs next game's preference) is
+  // decided in storage.js; adjusting the other profile's settings or a
+  // different mode's preference never changes the current game.
+  const applied = applyTeachingChange(state, pending.mode, value, {
+    over: game.status().over,
+  });
+  if (applied === 'next') pendingTeaching = value;
+  if (applied === 'current') {
+    pendingTeaching = null;
+    clearTeach();
   }
-  if (twoPlayerTeachingLocked(state.game)) {
-    if (game.status().over) {
-      // Next game's preference only; finished game's locked value untouched.
-      pendingTeaching = value;
-      state.twoTeaching = value;
-      persist();
-    }
-    refresh();
-    return;
-  }
-  // AI mode: applies immediately. Two-player before the first move: this is
-  // the pre-game decision, locked once the game starts. Each mode remembers
-  // its own last choice.
-  state.game.teaching = value;
-  if (pending.mode === 'two') state.twoTeaching = value;
-  else state.teaching = value;
-  clearTeach();
-  persist();
+  if (applied !== 'ignored') persist();
   refresh();
 });
 
