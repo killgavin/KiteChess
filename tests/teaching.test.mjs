@@ -11,6 +11,7 @@ import {
   isCurrentTrialResponse,
   seeCapture,
   selectCandidates,
+  stageAfterTrialQuotaExceeded,
 } from '../js/teaching.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -270,4 +271,26 @@ test('trial completing threefold repetition has no response trigger', () => {
   const fen = 'rnbqkb1r/pppppppp/5n2/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 7 4';
   const result = evaluateTrial(fen, 'f6g8', { initialFen: START, moves });
   assert.deepEqual(result.triggers, []);
+});
+
+test('trial quota exhaustion survives closing and reopening the hint', () => {
+  const limiter = new TrialLimiter();
+  const teach = createTeachingState();
+  teach.stage = 'candidates';
+  for (const dest of ['e4', 'd4', 'c4']) assert.equal(limiter.tryUse('pos', dest).ok, true);
+  assert.equal(limiter.exhausted('pos'), true);
+  // Closing the hint clears only UI state; exhaustion is limiter-derived.
+  clearTeachingState(teach);
+  assert.equal(teach.stage, 'idle');
+  assert.equal(limiter.exhausted('pos'), true);
+  assert.equal(limiter.exhausted('other-pos'), false);
+  limiter.clear();
+  assert.equal(limiter.exhausted('pos'), false);
+});
+
+test('quota refusal keeps arrow stage, trial falls back to return stage', () => {
+  assert.equal(stageAfterTrialQuotaExceeded('arrow', 'candidates'), 'arrow');
+  assert.equal(stageAfterTrialQuotaExceeded('candidates', 'arrow'), 'candidates');
+  assert.equal(stageAfterTrialQuotaExceeded('trial', 'arrow'), 'arrow');
+  assert.equal(stageAfterTrialQuotaExceeded('trial', 'candidates'), 'candidates');
 });

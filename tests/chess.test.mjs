@@ -197,11 +197,13 @@ test('candidate parser uses one depth only', () => {
 });
 
 class FakeWorker {
-  constructor({ hangOnStop = false } = {}) {
+  constructor({ hangOnStop = false, hangUci = false, hangReady = false } = {}) {
     this.listeners = new Map();
     this.commands = [];
     this.terminated = false;
     this.hangOnStop = hangOnStop;
+    this.hangUci = hangUci;
+    this.hangReady = hangReady;
     this.searching = false;
   }
 
@@ -217,8 +219,8 @@ class FakeWorker {
   postMessage(command) {
     this.commands.push(command);
     queueMicrotask(() => {
-      if (command === 'uci') this.emit('uciok');
-      else if (command === 'isready') this.emit('readyok');
+      if (command === 'uci') { if (!this.hangUci) this.emit('uciok'); }
+      else if (command === 'isready') { if (!this.hangReady) this.emit('readyok'); }
       else if (command.startsWith('go ')) {
         this.searching = true;
         if (command.includes('movetime 1800')) return;
@@ -256,17 +258,21 @@ test('engine client searches and chooses a legal candidate', async () => {
 test('engine cancellation waits for bestmove before next search', async () => {
   const worker = new FakeWorker();
   const engine = new EngineClient({ workerFactory: () => worker, cancelTimeoutMs: 100 });
+  const token = { cancelled: false };
   const first = engine.search({
     initialFen: defaultState().game.initialFen,
     moves: [],
     level: 5,
     searchTimeoutMs: 1000,
+    token,
   });
-  // Let the first search reach the worker, then cancel it. The fake worker
-  // answers depth 30 only after stop, like a real UCI engine.
   await new Promise((resolve) => setTimeout(resolve, 20));
-  // Replace the pending go command expectation by directly cancelling active.
-  assert.equal(engine.cancelCurrent(), true);
+  // No token must never force-cancel someone else's search.
+  assert.equal(engine.cancelCurrent(), false);
+  assert.equal(engine.cancelCurrent(null), false);
+  assert.equal(worker.commands.includes('stop'), false);
+  token.cancelled = true;
+  assert.equal(engine.cancelCurrent(token), true);
   const cancelled = await first;
   assert.equal(cancelled.cancelled, true);
 
@@ -289,14 +295,17 @@ test('engine cancellation timeout terminates and rebuilds worker', async () => {
     },
     cancelTimeoutMs: 20,
   });
+  const token = { cancelled: false };
   const pending = engine.search({
     initialFen: defaultState().game.initialFen,
     moves: [],
     level: 5,
     searchTimeoutMs: 1000,
+    token,
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
-  engine.cancelCurrent();
+  token.cancelled = true;
+  engine.cancelCurrent(token);
   const cancelled = await pending;
   assert.equal(cancelled.cancelled, true);
   assert.equal(cancelled.timedOut, true);
@@ -389,4 +398,63 @@ test('legacy migration prefers current user; two-player choice remembered', () =
   const remembered = sanitizeState({ teaching: true, twoTeaching: true, game: { moves: [] } });
   assert.equal(remembered.teaching, true);
   assert.equal(remembered.twoTeaching, true);
+});
+
+test('retry during init (uciok/readyok wait) isolates worker generations', async () => {
+  for (const hang of [{ hangUci: true }, { hangReady: true }]) {
+    const workers = [];
+    const engine = new EngineClient({
+      workerFactory: () => {
+        const worker = new FakeWorker(workers.length === 0 ? hang : {});
+        workers.push(worker);
+        return worker;
+      },
+      initTimeoutMs: 60,
+    });
+    const pending = engine.search({
+      initialFen: defaultState().game.initialFen,
+      moves: [],
+      level: 1,
+      rng: () => 0,
+    });
+    const rejection = assert.rejects(pending, /restarted/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await engine.retry();
+    await rejection;
+    assert.equal(workers.length, 2);
+    assert.equal(workers[0].terminated, true);
+    assert.equal(workers[1].terminated, false);
+    // Old worker's init timeout must not terminate the replacement.
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(workers[1].terminated, false);
+    const next = await engine.search({
+      initialFen: defaultState().game.initialFen,
+      moves: [],
+      level: 1,
+      rng: () => 0,
+    });
+    assert.equal(next.move, 'e2e4');
+    assert.equal(workers.length, 2);
+  }
+});
+
+test('migration source follows saved game mode', () => {
+  // Two-player legacy game: its teaching value feeds twoTeaching, and the
+  // AI preference comes from the current user's profile, not the game.
+  const two = sanitizeState({
+    activeProfile: 'son',
+    profiles: { dad: { hintEnabled: true }, son: { hintEnabled: false } },
+    game: { mode: 'two', teaching: true, hintEnabled: true, moves: ['e2e4'], started: true },
+  });
+  assert.equal(two.twoTeaching, true);
+  assert.equal(two.teaching, false);
+  assert.equal(two.game.teaching, true);
+
+  const ai = sanitizeState({
+    activeProfile: 'son',
+    profiles: { son: { hintEnabled: true } },
+    game: { mode: 'ai', hintEnabled: false, twoPlayerHintAllowed: true, moves: [] },
+  });
+  assert.equal(ai.teaching, false);
+  assert.equal(ai.twoTeaching, true);
 });

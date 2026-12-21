@@ -469,6 +469,12 @@ export class TrialLimiter {
     return this.byPosition.get(positionId)?.size || 0;
   }
 
+  // Quota exhaustion is a property of the limiter + position, independent of
+  // the hint UI state: closing and reopening the hint must not reset it.
+  exhausted(positionId) {
+    return this.usedCount(positionId) >= this.limit;
+  }
+
   clear() {
     this.byPosition.clear();
   }
@@ -488,9 +494,15 @@ export function createTeachingState() {
     responseTriggers: [],
     trialFen: null,
     trialInCheck: false,
-    trialExhausted: false,
     trialArrow: false,
   };
+}
+
+// Stage to show when a trial is refused for quota: only an in-progress trial
+// falls back to its return stage; candidates/arrow keep their current stage
+// (a stale returnStage must not demote the arrow back to circled pieces).
+export function stageAfterTrialQuotaExceeded(currentStage, returnStage) {
+  return currentStage === 'trial' ? returnStage : currentStage;
 }
 
 export function clearTeachingState(state) {

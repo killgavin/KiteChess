@@ -154,8 +154,9 @@ export class EngineClient {
     if (this.readyPromise) return this.readyPromise;
     this.failed = null;
     const generation = ++this.generation;
+    let worker = null;
     this.readyPromise = (async () => {
-      const worker = this.workerFactory();
+      worker = this.workerFactory();
       this.worker = worker;
       // Generation guard: lines/errors from a terminated previous worker
       // must not resolve waiters or finish a search of the new worker.
@@ -168,20 +169,29 @@ export class EngineClient {
         if (this.generation !== generation || this.worker !== worker) return;
         const error = new Error(event?.message || 'engine worker error');
         this.failed = error;
-        this.rejectWaiters(error);
+        this.rejectWaiters(error, generation);
         if (this.active) this.finishActive({ error });
       });
-      const uciok = this.waitForLine((line) => line === 'uciok', this.initTimeoutMs);
+      const stale = () => this.generation !== generation || this.worker !== worker;
+      const uciok = this.waitForLine((line) => line === 'uciok', this.initTimeoutMs, generation);
       this.send('uci');
       await uciok;
-      const readyok = this.waitForLine((line) => line === 'readyok', this.initTimeoutMs);
+      // A retry during init replaces the worker; this stale init must not
+      // send commands to (or later terminate) the new worker.
+      if (stale()) throw new Error('engine worker restarted during init');
+      const readyok = this.waitForLine((line) => line === 'readyok', this.initTimeoutMs, generation);
       this.send('isready');
       await readyok;
+      if (stale()) throw new Error('engine worker restarted during init');
       return true;
     })().catch((error) => {
-      this.failed = error;
-      this.readyPromise = null;
-      this.terminateWorker();
+      // Only the current generation may record failure / terminate; a stale
+      // init failing late must not kill the replacement worker.
+      if (this.generation === generation && this.worker === worker) {
+        this.failed = error;
+        this.readyPromise = null;
+        this.terminateWorker();
+      }
       throw error;
     });
     return this.readyPromise;
@@ -209,9 +219,9 @@ export class EngineClient {
     }
   }
 
-  waitForLine(predicate, timeoutMs) {
+  waitForLine(predicate, timeoutMs, generation = this.generation) {
     return new Promise((resolve, reject) => {
-      const waiter = { predicate, resolve, reject, timer: null };
+      const waiter = { predicate, resolve, reject, timer: null, generation };
       waiter.timer = setTimeout(() => {
         this.lineWaiters.delete(waiter);
         reject(new Error('engine response timeout'));
@@ -220,12 +230,13 @@ export class EngineClient {
     });
   }
 
-  rejectWaiters(error) {
+  rejectWaiters(error, generation = null) {
     for (const waiter of [...this.lineWaiters]) {
+      if (generation !== null && waiter.generation !== generation) continue;
+      this.lineWaiters.delete(waiter);
       clearTimeout(waiter.timer);
       waiter.reject(error);
     }
-    this.lineWaiters.clear();
   }
 
   finishActive(result) {
@@ -248,10 +259,12 @@ export class EngineClient {
   }
 
   // With a token, only cancel when the active search is that exact request;
-  // a stale caller must not stop a newer search. No token = force (retry).
-  cancelCurrent(token = null) {
+  // a stale caller must not stop a newer search. No token never cancels
+  // unless the caller explicitly forces it (engine rebuild paths).
+  cancelCurrent(token = null, { force = false } = {}) {
     const active = this.active;
     if (!active || active.cancelled) return false;
+    if (!token && !force) return false;
     if (token && active.token !== token) return false;
     active.cancelled = true;
     try {
@@ -293,9 +306,11 @@ export class EngineClient {
     this.send('setoption name UCI_LimitStrength value false');
     this.send(`setoption name Skill Level value ${cfg.skill}`);
     this.send(`setoption name MultiPV value ${cfg.multipv}`);
-    const readyok = this.waitForLine((line) => line === 'readyok', this.initTimeoutMs);
+    const readyGeneration = this.generation;
+    const readyok = this.waitForLine((line) => line === 'readyok', this.initTimeoutMs, readyGeneration);
     this.send('isready');
     await readyok;
+    if (this.generation !== readyGeneration) return { id: request.id, cancelled: true };
     if (request.token?.cancelled) return { id: request.id, cancelled: true };
 
     const started = performance.now();
@@ -359,6 +374,9 @@ export class EngineClient {
       const lines = [...this.active.lines];
       this.finishActive({ cancelled: true, lines });
     }
+    // Reject pending init/ready waiters of the old worker now, instead of
+    // leaving them to time out against (or resolve from) the new worker.
+    this.rejectWaiters(new Error('engine worker restarted'));
     this.generation += 1;
     this.terminateWorker();
     this.failed = null;

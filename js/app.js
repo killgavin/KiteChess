@@ -18,6 +18,7 @@ import {
   evaluateTrial,
   isCurrentTrialResponse,
   selectCandidates,
+  stageAfterTrialQuotaExceeded,
 } from './teaching.js';
 
 const $ = (id) => document.getElementById(id);
@@ -167,7 +168,9 @@ function cancelAiSearch() {
   if (token) token.cancelled = true;
   searchToken = null;
   thinking = false;
-  engine.cancelCurrent(token);
+  // No token = no AI search of ours to cancel; never force-cancel whatever
+  // search (e.g. a hint) happens to be active.
+  if (token) engine.cancelCurrent(token);
 }
 
 function cancelHintSearch() {
@@ -175,7 +178,7 @@ function cancelHintSearch() {
   if (token) token.cancelled = true;
   hintToken = null;
   hintThinking = false;
-  engine.cancelCurrent(token);
+  if (token) engine.cancelCurrent(token);
 }
 
 function clearTeach() {
@@ -183,15 +186,17 @@ function clearTeach() {
   clearTeachingState(teach);
 }
 
-function currentDangers() {
+function currentDangers(full = false) {
   // No badges while the opponent piece is still sliding; they appear (and
   // flash once) after the animation ends.
   if (!teachingOn() || thinking || animating || teach.stage === 'trial' || !isHumanTurn()) return [];
   const key = positionId();
   if (dangersCache.key !== key) {
-    dangersCache = { key, value: detectDangers(game.fen(), game.turn()) };
+    // Cache the full list; the board shows the top two, candidate sorting
+    // considers every danger.
+    dangersCache = { key, value: detectDangers(game.fen(), game.turn(), { limit: Infinity }) };
   }
-  return dangersCache.value;
+  return full ? dangersCache.value : dangersCache.value.slice(0, 2);
 }
 
 function trialCheckSquare() {
@@ -312,7 +317,17 @@ function syncControlStates() {
 
   const locked = twoPlayerTeachingLocked(state.game);
   els.teachingEnabled.checked = pendingTeachingValue();
-  els.teachingEnabled.disabled = locked && pending.mode === 'two' && !game.status().over;
+  els.teachingEnabled.disabled = animating
+    || (locked && pending.mode === 'two' && !game.status().over);
+  // Changing settings mid-animation would refresh() without the animation
+  // and cut the sliding piece short; lock settings for its 400ms.
+  els.mode.disabled = animating;
+  els.playerColor.disabled = animating;
+  els.level.disabled = animating;
+  els.profileDad.disabled = animating;
+  els.profileSon.disabled = animating;
+  els.newGame.disabled = animating;
+  els.flip.disabled = animating;
 
   const notes = [];
   if (state.activeProfile !== state.game.profile) {
@@ -394,9 +409,11 @@ function onSquareClick(square) {
 // A destination was chosen for the selected piece. Inside the hint flow this
 // is a trial preview; otherwise it is a normal two-tap move.
 function chooseDestination(targets) {
-  const inHintFlow = !teach.trialExhausted
-    && (teach.stage === 'candidates' || teach.stage === 'arrow' || teach.stage === 'trial');
-  if (inHintFlow && !trialLimiter.canUse(positionId(), targets[0].to)) {
+  const inHintStage = teach.stage === 'candidates' || teach.stage === 'arrow' || teach.stage === 'trial';
+  // Exhaustion lives in the limiter keyed by position, so closing and
+  // reopening the hint in the same turn cannot re-enter the trial flow.
+  const inHintFlow = inHintStage && !trialLimiter.exhausted(positionId());
+  if (inHintStage && !trialLimiter.canUse(positionId(), targets[0].to)) {
     // Quota check before the promotion dialog opens.
     enterTrial(targets[0]);
     return;
@@ -441,14 +458,17 @@ function enterTrial(move) {
     // Keep candidates/PV: end only the trial so the user can still view the
     // arrow, and mark exhausted so the next two-tap move commits directly.
     if (hintToken) cancelHintSearch();
-    teach.stage = teach.returnStage === 'arrow' ? 'arrow' : 'candidates';
+    // Only an in-progress trial falls back to its return stage; from the
+    // arrow stage the arrow stays (stale returnStage must not demote it).
+    teach.stage = stageAfterTrialQuotaExceeded(teach.stage, teach.returnStage);
     teach.trial = null;
     teach.trialArrow = false;
     teach.responseArrow = null;
     teach.responseText = '';
     teach.responseForUci = null;
-    teach.trialExhausted = true;
-    setMessage('本回合試走預覽已用完；再點一次目的地即可正常走子，也可以按「看走法箭頭」。');
+    setMessage(teach.stage === 'arrow'
+      ? '本回合試走預覽已用完；再點一次目的地即可正常走子。'
+      : '本回合試走預覽已用完；再點一次目的地即可正常走子，也可以按「看走法箭頭」。');
     refresh();
     return;
   }
@@ -533,7 +553,15 @@ async function requestResponseArrow(trialUci, evaluation) {
     refresh();
   } catch {
     if (!stillCurrent()) return;
-    teach.responseText = '對手回應計算失敗，可換一步試或直接走子';
+    // Engine failed: still show a legal trigger-matching reply computed
+    // locally; only fall back to the failure message when none matches.
+    const arrow = chooseResponseArrow(evaluation.fen, evaluation.triggers, null);
+    if (arrow) {
+      teach.responseArrow = arrow;
+      teach.responseText = '對手可能這樣回';
+    } else {
+      teach.responseText = '對手回應計算失敗，可換一步試或直接走子';
+    }
     refresh();
   } finally {
     if (hintToken === token) hintToken = null;
@@ -550,6 +578,7 @@ function doMove(input, { byAi = false } = {}) {
   selected = null;
   legalTargets = [];
   clearTeachingState(teach);
+  trialLimiter.clear();
   state.game.started = true;
   persist();
   const animation = byAi
@@ -616,6 +645,7 @@ function showArrow() {
   const pvSan = pvToSan(game.initialFen, game.moves, best.pv?.length ? best.pv : [best.move]);
   teach.arrowText = `建議：${pvSan}`;
   teach.stage = 'arrow';
+  teach.returnStage = 'arrow';
   teach.trialArrow = false;
   refresh();
 }
@@ -656,7 +686,7 @@ async function requestHint() {
     hintThinking = false;
     hintToken = null;
     if (positionId() !== atPosition) return; // stale result, position moved on
-    const candidates = selectCandidates(result.candidates || [], game.fen(), currentDangers());
+    const candidates = selectCandidates(result.candidates || [], game.fen(), currentDangers(true));
     if (!candidates.length || !game.isLegalUci(candidates[0].move)) {
       throw new Error('引擎提示不合法');
     }
@@ -855,8 +885,12 @@ els.teachingEnabled.addEventListener('change', () => {
   const pending = pendingSettings();
   const value = els.teachingEnabled.checked;
   if (pending.mode !== state.game.mode) {
-    // Choice for the next game only; the current game is untouched.
+    // Choice for the next game only; the current game is untouched. Save it
+    // to that mode's preference right away so a reload does not lose it.
     pendingTeaching = value;
+    if (pending.mode === 'two') state.twoTeaching = value;
+    else state.teaching = value;
+    persist();
     refresh();
     return;
   }

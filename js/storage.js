@@ -93,11 +93,12 @@ export function sanitizeState(raw) {
   return {
     version: 1,
     activeProfile,
-    // Migration priority: current game's legacy setting, then the current
-    // user's legacy profile setting, then dad's as a last resort.
+    // Migration source depends on the saved game's mode: an AI game's
+    // hintEnabled is the AI preference; a two-player game's legacy fields
+    // belong to twoTeaching, so fall back to the current user's profile.
     teaching: typeof raw.teaching === 'boolean'
       ? raw.teaching
-      : typeof raw.game?.hintEnabled === 'boolean'
+      : game.mode === 'ai' && typeof raw.game?.hintEnabled === 'boolean'
         ? raw.game.hintEnabled
         : typeof raw.profiles?.[activeProfile]?.hintEnabled === 'boolean'
           ? raw.profiles[activeProfile].hintEnabled
@@ -106,7 +107,9 @@ export function sanitizeState(raw) {
       ? raw.twoTeaching
       : typeof raw.game?.twoPlayerHintAllowed === 'boolean'
         ? raw.game.twoPlayerHintAllowed
-        : null,
+        : game.mode === 'two' && typeof raw.game?.teaching === 'boolean'
+          ? raw.game.teaching
+          : null,
     profiles: {
       dad: sanitizeProfile(raw.profiles?.dad, fallback.profiles.dad),
       son: sanitizeProfile(raw.profiles?.son, fallback.profiles.son),
