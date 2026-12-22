@@ -437,3 +437,38 @@ footer a { color: var(--accent-strong); }
     font-size: 0.85rem;
   }
 }
+
+/* Tablet landscape (e.g. Galaxy Tab A9+ 1280x800 / 960x600 CSS px):
+   the 720px board column made the panel taller than the viewport, pushing
+   the teaching buttons and status below the fold. Cap the board column by
+   viewport height and compact the chrome so board + buttons + status fit
+   without scrolling; the side panel scrolls on its own if needed. */
+@media (min-width: 861px) and (max-height: 900px) {
+  .app-header { padding: 0.5rem 1rem; }
+  .app-header h1 { font-size: 1.5rem; }
+  .app-header p { display: none; }
+  .layout {
+    grid-template-columns: minmax(320px, min(720px, calc(100vh - 18rem))) minmax(280px, 360px);
+    grid-template-columns: minmax(320px, min(720px, calc(100dvh - 18rem))) minmax(280px, 360px);
+    justify-content: center;
+  }
+  .board-panel { padding: 0.6rem; }
+  .player-bar { min-height: 1.9rem; padding: 0 0.15rem; }
+  .teaching-bar { min-height: 1.7rem; }
+  .quick-actions button { padding: 0.55rem 0.25rem; }
+  .hint-output { min-height: 1.2rem; margin-top: 0.3rem; }
+  .status { margin-top: 0.4rem; }
+  .message { min-height: 1.1rem; margin-top: 0.2rem; }
+  .side-panel {
+    max-height: calc(100vh - 5rem);
+    max-height: calc(100dvh - 5rem);
+    overflow: auto;
+  }
+  .move-list { max-height: 200px; }
+}
+
+/* Narrow landscape: five fixed buttons must not overflow their slots. */
+@media (min-width: 861px) and (max-width: 1100px) and (max-height: 900px) {
+  .quick-actions { gap: 0.3rem; }
+  .quick-actions button { padding: 0.55rem 0.1rem; font-size: 0.8rem; }
+}
