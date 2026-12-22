@@ -188,9 +188,9 @@ test('board coordinates flip correctly', () => {
 test('difficulty classification boundaries and mate handling', () => {
   const cfg = LEVELS[1];
   const best = { move: 'e2e4', score: { type: 'cp', value: 100 } };
-  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: 0 } }, best, cfg).category, 'general');
-  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: -250 } }, best, cfg).category, 'major');
-  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: -601 } }, best, cfg).category, 'catastrophic');
+  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: -20 } }, best, cfg).category, 'general');
+  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: -300 } }, best, cfg).category, 'major');
+  assert.equal(classifyCandidate({ move: 'd2d4', score: { type: 'cp', value: -651 } }, best, cfg).category, 'catastrophic');
 
   const mateBest = { move: 'a1a8', score: { type: 'mate', value: 1 } };
   assert.equal(
@@ -218,7 +218,16 @@ test('difficulty choice respects cooldown and falls back to better pool', () => 
   const majorRolls = [0.99, 0];
   const major = chooseCandidate(candidates, cfg, () => majorRolls.shift() ?? 0, 0);
   assert.equal(major.move, 'd2d4');
-  assert.equal(major.cooldownAfter, 2);
+  assert.equal(major.cooldownAfter, 1);
+});
+
+test('Lv1 is weaker than Lv2 and Lv3 is unchanged', () => {
+  assert.ok(LEVELS[1].weights.best < LEVELS[2].weights.best);
+  assert.ok(LEVELS[1].weights.major > LEVELS[2].weights.major);
+  assert.ok(LEVELS[1].general[1] > LEVELS[2].general[1]);
+  assert.ok(LEVELS[1].major[1] > LEVELS[2].major[1]);
+  assert.ok(LEVELS[1].cooldown < LEVELS[2].cooldown);
+  assert.equal(LEVELS[3].skill, 5);
 });
 
 test('candidate parser uses one depth only', () => {
