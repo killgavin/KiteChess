@@ -16,17 +16,13 @@
 </head>
 <body>
   <header class="app-header">
-    <div>
-      <h1>KiteChess 西洋棋</h1>
-      <p>雙人同裝置，或跟電腦下棋</p>
-    </div>
+    <h1>KiteChess 西洋棋</h1>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
   </header>
 
   <main class="layout">
     <section class="board-panel" aria-label="棋盤區">
-      <div class="player-bar" id="top-player"></div>
       <div id="board-root"></div>
-      <div class="player-bar" id="bottom-player"></div>
       <div class="teaching-bar" id="teaching-bar">
         <span id="teaching-label" class="teaching-label">教學：開</span>
         <span id="teaching-stage" class="teaching-stage"></span>
@@ -39,13 +35,10 @@
         <button type="button" id="undo">悔棋</button>
       </div>
       <p id="hint-output" class="hint-output" aria-live="polite"></p>
-      <p id="status" class="status" role="status" aria-live="polite"></p>
-      <p id="message" class="message" role="alert"></p>
     </section>
 
     <aside class="side-panel" id="side-panel">
-      <section class="card">
-        <h2>對局設定</h2>
+      <div class="controls">
         <label>
           模式
           <select id="mode-select">
@@ -53,41 +46,45 @@
             <option value="two">雙人同裝置</option>
           </select>
         </label>
-        <label id="player-color-row">
-          人機執色
+        <label>
+          執子
           <select id="player-color-select">
-            <option value="w">執白</option>
-            <option value="b">執黑</option>
+            <option value="w">執白先行</option>
+            <option value="b">執黑後行</option>
           </select>
         </label>
-        <label id="level-row">
-          電腦難度
+        <label>
+          難度
           <select id="level-select">
-            <option value="1">Lv1 入門</option>
-            <option value="2">Lv2 初級</option>
-            <option value="3">Lv3 中級</option>
-            <option value="4">Lv4 進階</option>
-            <option value="5">Lv5 挑戰</option>
+            <option value="1">1 新手</option>
+            <option value="2">2 入門</option>
+            <option value="3">3 休閒</option>
+            <option value="4">4 進階</option>
+            <option value="5">5 高手</option>
           </select>
         </label>
+      </div>
+      <div class="controls">
+        <button type="button" id="new-game">新局</button>
+        <button type="button" id="flip-board">翻轉棋盤</button>
+        <button type="button" id="resign">認輸</button>
+        <button type="button" id="retry-engine" hidden>重試引擎</button>
+        <button type="button" id="install-app" hidden>安裝到主畫面</button>
         <label class="check-row" id="teaching-row">
           <input type="checkbox" id="teaching-enabled">
-          教學模式（危險提醒＋提示）
+          教學模式（危險提醒＋提示；雙人開局前決定）
         </label>
-        <p class="hint-note" id="settings-note"></p>
-        <div class="button-grid">
-          <button type="button" id="new-game">開新局</button>
-          <button type="button" id="flip-board">翻轉棋盤</button>
-          <button type="button" id="resign">認輸</button>
-          <button type="button" id="retry-engine" hidden>重試引擎</button>
-          <button type="button" id="install-app" hidden>安裝到主畫面</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>走法紀錄</h2>
-        <ol id="move-list" class="move-list"></ol>
-      </section>
+      </div>
+      <h2>記譜</h2>
+      <ol id="move-list" class="move-list"></ol>
+      <h2>匯入／匯出</h2>
+      <textarea id="fen-text" rows="4" placeholder="FEN 貼在這裡"></textarea>
+      <div class="controls">
+        <button type="button" id="export-fen">匯出 FEN</button>
+        <button type="button" id="import-fen">匯入 FEN</button>
+      </div>
+      <p id="message" class="message" role="alert"></p>
+      <p class="license-link"><a href="THIRD_PARTY_NOTICES">第三方授權聲明</a></p>
     </aside>
   </main>
 
@@ -110,11 +107,6 @@
       <button type="button" id="promotion-cancel">取消</button>
     </div>
   </div>
-
-  <footer>
-    <span>個人用網頁版；可安裝到主畫面，離線也能下。</span>
-    <a href="THIRD_PARTY_NOTICES">第三方授權聲明</a>
-  </footer>
 
   <script type="module" src="js/app.js"></script>
 </body>

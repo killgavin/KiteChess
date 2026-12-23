@@ -1,6 +1,6 @@
 export const LEVELS = {
   1: {
-    label: 'Lv1 入門',
+    label: '1 新手',
     depth: 2,
     multipv: 16,
     skill: 20,
@@ -10,7 +10,7 @@ export const LEVELS = {
     cooldown: 1,
   },
   2: {
-    label: 'Lv2 初級',
+    label: '2 入門',
     depth: 4,
     multipv: 12,
     skill: 20,
@@ -19,9 +19,9 @@ export const LEVELS = {
     major: [220, 450],
     cooldown: 2,
   },
-  3: { label: 'Lv3 中級', movetime: 500, multipv: 1, skill: 5 },
-  4: { label: 'Lv4 進階', movetime: 1000, multipv: 1, skill: 12 },
-  5: { label: 'Lv5 挑戰', movetime: 1800, multipv: 1, skill: 20 },
+  3: { label: '3 休閒', movetime: 500, multipv: 1, skill: 5 },
+  4: { label: '4 進階', movetime: 1000, multipv: 1, skill: 12 },
+  5: { label: '5 高手', movetime: 1800, multipv: 1, skill: 20 },
 };
 
 export function classifyCandidate(candidate, best, cfg) {

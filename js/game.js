@@ -1,4 +1,4 @@
-import { Chess } from '../vendor/chess.js';
+import { Chess, validateFen } from '../vendor/chess.js';
 import { START_FEN } from './storage.js';
 
 export { START_FEN };
@@ -17,9 +17,83 @@ export function moveToUci(move) {
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const INITIAL_COUNTS = { p: 8, n: 2, b: 2, r: 2, q: 1, k: 1 };
 
+// Validate and normalize user-pasted FEN for import. Accepts the
+// standard six fields, and also the common four/five-field shorthand
+// (halfmove/fullmove omitted). Castling rights or an en-passant square
+// that do not match the pieces are dropped rather than rejected, the
+// way chess GUIs tolerate hand-typed FEN. Truly illegal positions
+// (missing/extra kings, pawns on edge rows, adjacent kings, the side
+// not to move in check) throw a Chinese error and change nothing.
+export function normalizeFenInput(input) {
+  const text = typeof input === 'string' ? input.trim() : '';
+  if (!text) throw new Error('請先貼上 FEN。');
+  if (text.length > 1000) throw new Error('FEN 輸入過長，請確認貼上的內容。');
+  const tokens = text.split(/\s+/);
+  if (tokens.length === 4) tokens.push('0', '1');
+  else if (tokens.length === 5) tokens.push('1');
+  if (tokens.length !== 6) {
+    throw new Error('FEN 格式不正確：需要棋盤、行棋方、入堡權、吃過路兵格等欄位。');
+  }
+  const checked = validateFen(tokens.join(' '));
+  if (!checked.ok) throw new Error(`FEN 不合法：${checked.error.replace(/^Invalid FEN: /, '')}`);
+
+  const chess = new Chess(tokens.join(' '));
+  const pieceAt = (square) => chess.get(square);
+  const kingSquare = {};
+  for (const row of chess.board()) {
+    for (const piece of row) {
+      if (piece?.type === 'k') kingSquare[piece.color] = piece.square;
+    }
+  }
+  const fileDist = Math.abs(kingSquare.w.charCodeAt(0) - kingSquare.b.charCodeAt(0));
+  const rankDist = Math.abs(Number(kingSquare.w[1]) - Number(kingSquare.b[1]));
+  if (fileDist <= 1 && rankDist <= 1) throw new Error('FEN 不合法：雙方國王不能相鄰。');
+
+  // The side not to move may not be in check (the previous move would
+  // have left its own king capturable).
+  const flipped = tokens.slice();
+  flipped[1] = tokens[1] === 'w' ? 'b' : 'w';
+  flipped[3] = '-';
+  if (new Chess(flipped.join(' ')).inCheck()) {
+    throw new Error('FEN 不合法：非行棋方不能處於被將軍狀態。');
+  }
+
+  // Drop castling rights whose king/rook are not on their home squares.
+  const castleHome = {
+    K: ['e1', 'w', 'h1'], Q: ['e1', 'w', 'a1'],
+    k: ['e8', 'b', 'h8'], q: ['e8', 'b', 'a8'],
+  };
+  let castling = '';
+  for (const right of tokens[2] === '-' ? '' : tokens[2]) {
+    const [kingSq, color, rookSq] = castleHome[right] || [];
+    if (pieceAt(kingSq)?.type === 'k' && pieceAt(kingSq)?.color === color
+      && pieceAt(rookSq)?.type === 'r' && pieceAt(rookSq)?.color === color
+      && !castling.includes(right)) {
+      castling += right;
+    }
+  }
+  tokens[2] = castling || '-';
+
+  // Drop an en-passant square with no pawn that just double-stepped.
+  if (tokens[3] !== '-') {
+    const file = tokens[3][0];
+    const pawnRank = tokens[1] === 'w' ? '5' : '4';
+    const pawnColor = tokens[1] === 'w' ? 'b' : 'w';
+    const pawn = pieceAt(`${file}${pawnRank}`);
+    if (pawn?.type !== 'p' || pawn.color !== pawnColor || pieceAt(tokens[3])) {
+      tokens[3] = '-';
+    }
+  }
+  return new Chess(tokens.join(' ')).fen();
+}
+
 export class GameController {
   constructor(initialFen = START_FEN, moves = []) {
     this.initialFen = initialFen || START_FEN;
+    const fenTokens = this.initialFen.trim().split(/\s+/);
+    this.initialTurn = fenTokens[1] === 'b' ? 'b' : 'w';
+    const fullmove = Number.parseInt(fenTokens[5], 10);
+    this.initialFullmove = Number.isInteger(fullmove) && fullmove > 0 ? fullmove : 1;
     this.chess = new Chess(this.initialFen);
     this.moves = [];
     for (const uci of moves) {

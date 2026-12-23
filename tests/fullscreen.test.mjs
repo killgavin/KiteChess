@@ -35,7 +35,7 @@ test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
   assert.ok(coarse.length > 0, '應有 @media (pointer: coarse)');
   for (const selector of [
     'html.two-player-fullscreen .app-header',
-    'html.two-player-fullscreen .layout',
+    'html.two-player-fullscreen main.layout',
     'html.two-player-fullscreen #board-root',
     'html.two-player-fullscreen .panel-fab',
     'html.two-player-fullscreen .turn-indicator',
@@ -49,16 +49,15 @@ test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
   assert.match(coarse, /width: min\(calc\(100vw - var\(--board-gutter\) \* 2\), calc\(100dvh - var\(--board-gutter\) \* 2\)\);/);
   assert.ok(!/width: min\(100vw, 100dvh\);/.test(coarse), '不應再有貼邊滿版尺寸公式');
   // 留白後棋盤回復圓角（不再 border-radius: 0 貼邊）。
-  assert.match(coarse, /\.board-wrap \{[^}]*border-radius: 10px;/s);
+  assert.match(coarse, /\.board-wrap \{[^}]*border-radius: 8px;/s);
   assert.ok(!/\.board-wrap \{ border-radius: 0; \}/.test(coarse), '棋盤不應再貼邊直角');
-  // FAB／回合標示用留白變數定位，落在留白區；直向對調對齊軸。
-  assert.match(coarse, /\.panel-fab \{[^}]*right: var\(--fab-right\);[^}]*bottom: var\(--fab-bottom\);/s);
+  // FAB 44px、偏移取留白一半（照象棋）；回合標示小標籤保留。
+  assert.match(coarse, /--fab-right: calc\(env\(safe-area-inset-right, 0px\) \+ var\(--board-gutter\) \/ 2\);/);
+  assert.match(coarse, /\.panel-fab \{[^}]*right: var\(--fab-right\);[^}]*bottom: var\(--fab-bottom\);[^}]*width: 44px;[^}]*height: 44px;/s);
   assert.match(coarse, /\.turn-indicator \{[^}]*top: var\(--turn-top\);[^}]*left: var\(--turn-left\);/s);
-  assert.match(css, /@media \(pointer: coarse\) and \(orientation: portrait\) \{[^}]*--fab-right: max\(var\(--board-gutter\)/s);
-  assert.match(css, /@media \(pointer: coarse\) and \(orientation: portrait\) \{[\s\S]*--turn-left: max\(var\(--board-gutter\)/);
-  // 面板與 FAB 右緣對齊、寬不超出扣留白後的棋盤寬。
-  assert.match(coarse, /\.control-panel \{[^}]*right: var\(--fab-right\);[^}]*bottom: calc\(var\(--fab-bottom\) \+ 3rem\);/s);
-  assert.match(coarse, /\.control-panel \{[^}]*width: min\(calc\(100vw - var\(--board-gutter\) \* 2\), 24rem\);/s);
+  // 面板寬 min(92vw, 380px)、右緣對齊留白（照象棋）。
+  assert.match(coarse, /\.control-panel \{[^}]*right: var\(--board-gutter\);[^}]*bottom: calc\(var\(--fab-bottom\) \+ 44px \+ 0\.5rem\);/s);
+  assert.match(coarse, /\.control-panel \{[^}]*width: min\(92vw, 380px\);/s);
   assert.match(coarse, /html\.two-player-fullscreen body \{[^}]*overflow: hidden;/s);
   // 面板內容過長時內部捲動。
   assert.match(coarse, /\.control-panel \{[^}]*overflow-y: auto;/s);
@@ -103,23 +102,18 @@ test('app.js 以雙人模式＋粗指標切換滿版 class', () => {
   assert.match(app, /window\.matchMedia\('\(pointer: coarse\)'\)/);
   assert.match(app, /state\.game\.mode === 'two' && coarsePointer\.matches/);
   assert.match(app, /classList\.toggle\('two-player-fullscreen', active\)/);
-  // refresh() 每次同步：開新局切模式、重新整理還原雙人存檔都走這條。
+  // refresh() 每次同步：切模式直接開新局、重新整理還原雙人存檔都走這條。
   assert.match(app, /function refresh\(animation = null\) \{\s*syncFullscreenLayout\(\);/);
   assert.match(app, /coarsePointer\.addEventListener\?\.\('change', syncFullscreenLayout\)/);
 });
 
 test('面板重用既有 DOM 節點，離開滿版原位還原', () => {
-  for (const node of [
-    'els.teachingBar', 'els.quickActions', 'els.topPlayer', 'els.bottomPlayer',
-    'els.hintOutput', 'els.status', 'els.message', 'els.sidePanel',
-  ]) {
-    assert.ok(app.includes(node), `panelNodes 應含 ${node}`);
-  }
-  assert.ok(!app.includes('els.profileSwitch'), 'panelNodes 不應再含使用者切換');
-  // 教學列與五格按鈕排在面板最上方（panelNodes 前兩項）。
+  assert.ok(!app.includes('els.topPlayer') && !app.includes('els.bottomPlayer'),
+    '吃子資訊列已移除，panelNodes 不應再含玩家列');
+  // 面板順序照象棋：教學列→五格→提示文字→原面板控制。
   const panelList = app.slice(app.indexOf('const panelNodes = ['), app.indexOf('];', app.indexOf('const panelNodes = [')));
   const order = [...panelList.matchAll(/els\.(\w+)/g)].map((m) => m[1]);
-  assert.deepEqual(order.slice(0, 2), ['teachingBar', 'quickActions']);
+  assert.deepEqual(order, ['teachingBar', 'quickActions', 'hintOutput', 'sidePanel']);
   assert.match(app, /els\.controlPanel\.append\(\.\.\.panelNodes\)/);
   assert.match(app, /placeholder\.parentNode\.insertBefore\(node, placeholder\)/);
   assert.match(app, /setPanelOpen\(false\)/);
@@ -138,9 +132,9 @@ test('回合標示隨 refresh 同步輪到誰', () => {
   assert.match(app, /`輪到\$\{colorName\(game\.turn\(\)\)\}/);
 });
 
-test('Service Worker 快取版本已升至 v3', () => {
+test('Service Worker 快取版本已升至 v5', () => {
   const sw = read('sw.js');
-  assert.match(sw, /const CACHE = 'kite-chess-v3';/);
+  assert.match(sw, /const CACHE = 'kite-chess-v5';/);
   for (const path of ['./index.html', './css/styles.css', './js/app.js']) {
     assert.ok(sw.includes(`'${path}'`), `CORE 應含 ${path}`);
   }
@@ -163,4 +157,26 @@ test('介面無使用者切換與父子字樣，標題為 KiteChess 西洋棋', 
     assert.ok(!/爸爸|兒子|父子/.test(text), `${name} 不應出現爸爸／兒子／父子`);
   }
   assert.match(app, /已重置為新局；設定保留。/);
+});
+
+test('切換模式直接以新模式開新局，不用按新局', () => {
+  // mode change handler：與目前棋局不同就直接 startNewGame()。
+  assert.match(app, /els\.mode\.addEventListener\('change', \(\) => \{/);
+  assert.match(app, /if \(newMode === state\.game\.mode\) \{/);
+  assert.match(app, /const started = startNewGame\(\);/);
+  // startNewGame 保留未結束棋局 confirm，取消回傳 false。
+  assert.match(app, /if \(!ok\) return false;/);
+  assert.match(app, /maybeAiMove\(\);\s*return true;/);
+  // 取消 confirm：下拉與 settings 回復目前棋局模式。
+  assert.match(app, /if \(!started\) \{\s*\/\/ Cancelled: revert[^\n]*\n\s*els\.mode\.value = state\.game\.mode;/);
+  // 模式與執子都立即生效，不再有 pending 提示。
+  assert.ok(!app.includes('需按「開新局」') && !app.includes('需按「新局」才套用'),
+    '不應再有 pending 提示');
+  // 執子立即生效：換邊、翻盤、輪到電腦就走，不開新局。
+  const colorHandler = app.slice(app.indexOf("els.playerColor.addEventListener('change'"));
+  const handlerBody = colorHandler.slice(0, colorHandler.indexOf('\n});'));
+  assert.ok(!handlerBody.includes('startNewGame'), '執子 change 不應開新局');
+  assert.match(handlerBody, /state\.game\.playerColor = newColor;/);
+  assert.match(handlerBody, /state\.game\.flipped = newColor === 'b';/);
+  assert.match(handlerBody, /maybeAiMove\(\);/);
 });

@@ -1,6 +1,6 @@
 import { BoardView, pieceImage } from './board.js';
 import { EngineClient, LEVELS } from './engine.js';
-import { GameController, parseUci, pvToSan } from './game.js';
+import { GameController, normalizeFenInput, parseUci, pvToSan } from './game.js';
 import {
   applyLevelChange,
   applyTeachingChange,
@@ -30,15 +30,13 @@ const els = {
   boardRoot: $('board-root'),
   status: $('status'),
   message: $('message'),
-  topPlayer: $('top-player'),
-  bottomPlayer: $('bottom-player'),
   mode: $('mode-select'),
   playerColor: $('player-color-select'),
-  playerColorRow: $('player-color-row'),
   level: $('level-select'),
-  levelRow: $('level-row'),
   teachingEnabled: $('teaching-enabled'),
-  settingsNote: $('settings-note'),
+  fenText: $('fen-text'),
+  exportFen: $('export-fen'),
+  importFen: $('import-fen'),
   newGame: $('new-game'),
   flip: $('flip-board'),
   undo: $('undo'),
@@ -96,24 +94,22 @@ const board = new BoardView(els.boardRoot, onSquareClick);
 
 // ---------- 雙人對戰近滿版（觸控裝置，棋盤四邊留白見 CSS） ----------
 // 觸發：目前棋局是雙人模式（state.game.mode === 'two'）且粗指標
-// （pointer: coarse）。只改模式下拉選單不算，要開新局套用後才切換，
-// 與既有「模式需按開新局才套用」行為一致；重新整理後存檔是雙人
-// 模式時，第一次 refresh() 就直接進入滿版。
+// （pointer: coarse）。切換模式下拉會直接以新模式開新局（見下方
+// mode change handler），startNewGame() 內的 refresh() 隨即同步
+// 進出滿版；重新整理後存檔是雙人模式時，第一次 refresh() 就直接
+// 進入滿版。
 // 面板內容是把既有控制節點搬進 #control-panel（不複製按鈕，事件與
 // 狀態原樣保留），離開滿版時依 placeholder 註解節點原位還原。
 // 桌面滑鼠（fine pointer）與人機模式完全不搬動、版面不變；
 // CSS 亦把滿版樣式全包在 @media (pointer: coarse) 內雙重把關。
 const coarsePointer = window.matchMedia('(pointer: coarse)');
-// 面板內順序：教學狀態、提示五格（最上方，教學流程先用）、吃子資訊、
-// 狀態訊息、對局設定＋走法紀錄（side-panel 整塊）。
+// 面板內順序照象棋：教學列→五格（最上方，教學流程先用）→提示文字→
+// 原面板控制（side-panel 整塊，含模式…記譜、匯入匯出、訊息、授權連結）。
+// 狀態列在標題列，滿版時隱藏，回合由小標籤顯示。
 const panelNodes = [
   els.teachingBar,
   els.quickActions,
-  els.topPlayer,
-  els.bottomPlayer,
   els.hintOutput,
-  els.status,
-  els.message,
   els.sidePanel,
 ];
 const panelPlaceholders = new Map(panelNodes.map((node) => {
@@ -337,65 +333,38 @@ function refresh(animation = null) {
     responseText: teach.responseText,
   });
   els.hintOutput.textContent = teach.stage === 'arrow' || teach.trialArrow ? teach.arrowText : '';
-  renderPlayerBars();
   renderMoveList();
   syncControlStates();
-}
-
-function renderPlayerBars() {
-  const captured = game.captured();
-  const topColor = state.game.flipped ? 'w' : 'b';
-  const bottomColor = topColor === 'w' ? 'b' : 'w';
-  renderPlayerBar(els.topPlayer, topColor, captured);
-  renderPlayerBar(els.bottomPlayer, bottomColor, captured);
-}
-
-function renderPlayerBar(element, color, captured) {
-  const pieces = color === 'w' ? captured.byWhite : captured.byBlack;
-  const diff = color === 'w' ? captured.diff : -captured.diff;
-  let label = colorName(color);
-  if (state.game.mode === 'ai') {
-    label += color === state.game.playerColor
-      ? ' · 你'
-      : ` · 電腦 ${LEVELS[state.game.level].label}`;
-  }
-  element.innerHTML = '';
-  const name = document.createElement('span');
-  name.textContent = label;
-  const capturedSpan = document.createElement('span');
-  capturedSpan.className = 'captured-pieces';
-  capturedSpan.setAttribute('aria-label', pieces.length ? `已吃掉 ${pieces.length} 子` : '尚未吃子');
-  for (const piece of pieces) {
-    const img = document.createElement('img');
-    img.src = pieceImage(piece);
-    img.alt = '';
-    capturedSpan.append(img);
-  }
-  if (diff > 0) {
-    const diffSpan = document.createElement('span');
-    diffSpan.className = 'material-diff';
-    diffSpan.textContent = `+${diff}`;
-    capturedSpan.append(diffSpan);
-  }
-  element.append(name, capturedSpan);
 }
 
 function renderMoveList() {
   const san = game.historySan();
   els.moveList.innerHTML = '';
-  for (let i = 0; i < san.length; i += 2) {
+  // FEN 匯入的局面沒有歷史：記譜從匯入點開始，編號沿用 FEN 的
+  // fullmove；黑方先行時第一列只記黑步（… 表示白步在匯入前）。
+  let index = 0;
+  let moveNumber = game.initialFullmove;
+  if (game.initialTurn === 'b' && san.length) {
     const li = document.createElement('li');
+    li.value = moveNumber;
+    li.textContent = `…　${san[0]}`;
+    els.moveList.append(li);
+    index = 1;
+    moveNumber += 1;
+  }
+  for (let i = index; i < san.length; i += 2) {
+    const li = document.createElement('li');
+    li.value = moveNumber;
     li.textContent = san[i + 1] ? `${san[i]}　${san[i + 1]}` : san[i];
     els.moveList.append(li);
+    moveNumber += 1;
   }
   els.moveList.scrollTop = els.moveList.scrollHeight;
 }
 
 function syncControlStates() {
   const pending = pendingSettings();
-  els.playerColorRow.hidden = pending.mode !== 'ai';
-  els.levelRow.hidden = pending.mode !== 'ai';
-
+  // 執子／難度永遠顯示（照象棋），雙人模式也不隱藏。
   const locked = twoPlayerTeachingLocked(state.game);
   els.teachingEnabled.checked = pendingTeachingValue();
   els.teachingEnabled.disabled = animating
@@ -408,14 +377,7 @@ function syncControlStates() {
   els.newGame.disabled = animating;
   els.flip.disabled = animating;
 
-  const notes = [];
-  if (pending.mode !== state.game.mode
-    || (pending.mode === 'ai' && pending.playerColor !== state.game.playerColor)) {
-    notes.push('模式與執色需按「開新局」才套用，目前棋局不變；教學模式將依勾選套用到新局。');
-  }
-  if (locked && !game.status().over) notes.push('雙人教學模式已於開局時鎖定，本局不能更改。');
-  if (locked && game.status().over) notes.push('本局已結束；教學勾選將套用到下一局，不改本局鎖定值。');
-  els.settingsNote.textContent = notes.join(' ');
+  // 模式與執子切換都立即生效，不再有 pending 提示註記（照象棋）。
 
   // Fixed slots: the five buttons never move or disappear, only enable and
   // disable, so a remembered finger position never turns into the opposite
@@ -430,7 +392,9 @@ function syncControlStates() {
   els.confirmTrial.disabled = !inTrial;
   els.retryTrial.disabled = !inTrial;
   els.cancelHint.disabled = teach.stage === 'idle';
-  els.undo.disabled = inTrial || game.moves.length === 0 || thinking || animating;
+  // 悔棋只看有無著法（照象棋）：試走中、思考中、動畫中都能按，
+  // undoMove 會先取消搜尋／動畫／試走再退步，避免競態。
+  els.undo.disabled = game.moves.length === 0;
   els.resign.disabled = game.status().over || game.moves.length === 0 || inTrial || animating;
   els.retryEngine.hidden = !engineFailed;
 }
@@ -724,7 +688,9 @@ function showArrow() {
   if (!best) return;
   teach.arrow = { from: best.from, to: best.to, promotion: best.promotion };
   const pvSan = pvToSan(game.initialFen, game.moves, best.pv?.length ? best.pv : [best.move]);
-  teach.arrowText = `建議：${pvSan}`;
+  const pvParts = pvSan.split(/\s+/).filter(Boolean);
+  teach.arrowText = `建議步：${pvParts[0] || pvSan}`
+    + (pvParts.length > 1 ? `，後續變化：${pvParts.slice(1).join('、')}` : '');
   if (teach.stage === 'trial') {
     // Stay in the trial: show the suggestion as PV text for comparison
     // instead of cancelling the preview and drawing another piece's arrow
@@ -789,11 +755,13 @@ async function requestHint() {
   }
 }
 
+// Returns false when the user cancels the overwrite confirmation, so
+// callers that triggered this from a control change can revert it.
 function startNewGame() {
   const pending = pendingSettings();
   if (game.moves.length > 0 && !game.status().over) {
-    const ok = confirm('目前棋局尚未結束，開新局會覆蓋它。確定要開新局嗎？');
-    if (!ok) return;
+    const ok = confirm('目前棋局尚未結束，新局會覆蓋它。確定要開新局嗎？');
+    if (!ok) return false;
   }
   cancelAiSearch();
   clearTeach();
@@ -827,32 +795,37 @@ function startNewGame() {
   persist();
   refresh();
   maybeAiMove();
+  return true;
 }
 
 function undoMove() {
+  if (game.moves.length === 0) return;
+  // 照象棋：試走中、電腦思考中、動畫中都能悔棋，先取消一切進行中
+  // 的搜尋／試走／動畫再退步，不留競態。
   cancelAiSearch();
   clearTeach();
   trialLimiter.clear();
   dangerFlashKey = '';
   pendingPromotion = null;
   els.promotionDialog.hidden = true;
+  animating = false;
+  if (animationTimer) clearTimeout(animationTimer);
+  animationTimer = null;
   selected = null;
   legalTargets = [];
-  if (state.game.mode === 'two') {
-    game.undo(1);
-  } else if (game.turn() === state.game.playerColor) {
-    if (game.moves.length < 2) {
-      setMessage('目前只有電腦走過一步；要重新開始請按「開新局」。');
-      refresh();
-      return;
+  game.undo(1);
+  if (state.game.mode === 'ai') {
+    // 退到輪到玩家為止；只剩電腦一步（玩家執黑）也照退，
+    // 回到初始局面後由 maybeAiMove 重新啟動電腦，避免卡局。
+    while (game.moves.length > 0 && game.turn() !== state.game.playerColor) {
+      game.undo(1);
     }
-    game.undo(2);
-  } else {
-    game.undo(1);
   }
   state.game.cooldown = 0;
+  setMessage('');
   persist();
   refresh();
+  maybeAiMove();
 }
 
 function resignGame() {
@@ -866,6 +839,54 @@ function resignGame() {
   game.resign(color);
   persist();
   refresh();
+}
+
+function exportFen() {
+  els.fenText.value = game.fen();
+  els.fenText.select();
+  setMessage('已匯出目前局面 FEN。');
+}
+
+function importFen() {
+  let fen;
+  try {
+    fen = normalizeFenInput(els.fenText.value);
+  } catch (error) {
+    // 非法 FEN 只顯示錯誤，現局完全不動。
+    setMessage(error.message);
+    return;
+  }
+  cancelAiSearch();
+  clearTeach();
+  trialLimiter.clear();
+  dangerFlashKey = '';
+  pendingPromotion = null;
+  els.promotionDialog.hidden = true;
+  animating = false;
+  if (animationTimer) clearTimeout(animationTimer);
+  animationTimer = null;
+  selected = null;
+  legalTargets = [];
+  game = new GameController(fen);
+  state.game = {
+    initialFen: game.initialFen,
+    moves: [],
+    mode: state.game.mode,
+    playerColor: state.game.playerColor,
+    level: state.game.level,
+    teaching: state.game.teaching,
+    flipped: state.game.flipped,
+    resigned: null,
+    cooldown: 0,
+    // 匯入局面尚無著法：雙人教學鎖定解除，可在走第一步前決定
+    // （照象棋匯入 FEN 的處理）；走子後照常鎖定。
+    started: false,
+  };
+  persist();
+  refresh();
+  setMessage('已匯入 FEN 局面。');
+  // 人機模式匯入後輪到電腦就直接走。
+  maybeAiMove();
 }
 
 function openPromotionDialog() {
@@ -891,6 +912,8 @@ function closePromotionDialog() {
 }
 
 els.newGame.addEventListener('click', startNewGame);
+els.exportFen.addEventListener('click', exportFen);
+els.importFen.addEventListener('click', importFen);
 els.undo.addEventListener('click', undoMove);
 els.resign.addEventListener('click', resignGame);
 els.showHint.addEventListener('click', requestHint);
@@ -939,18 +962,62 @@ els.retryEngine.addEventListener('click', async () => {
   }
 });
 
-for (const element of [els.mode, els.playerColor]) {
-  element.addEventListener('change', () => {
-    const pending = pendingSettings();
-    pendingTeaching = null;
+els.mode.addEventListener('change', () => {
+  const newMode = els.mode.value;
+  pendingTeaching = null;
+  if (newMode === state.game.mode) {
     updateSettings(state, {
-      mode: pending.mode,
-      playerColor: pending.playerColor,
+      mode: newMode,
+      playerColor: els.playerColor.value,
     });
     persist();
     refresh();
+    return;
+  }
+  // Switching mode applies right away by starting a new game in the new
+  // mode (same as xiangqi); startNewGame() keeps its confirmation when
+  // the current game is unfinished. Teaching for the new game comes
+  // from that mode's remembered preference via pendingTeachingValue().
+  const started = startNewGame();
+  if (!started) {
+    // Cancelled: revert the dropdown and settings to the current game.
+    els.mode.value = state.game.mode;
+    updateSettings(state, {
+      mode: state.game.mode,
+      playerColor: els.playerColor.value,
+    });
+    persist();
+    refresh();
+    return;
+  }
+  updateSettings(state, {
+    mode: newMode,
+    playerColor: els.playerColor.value,
   });
-}
+  persist();
+  refresh();
+});
+
+els.playerColor.addEventListener('change', () => {
+  // 執子立即生效（照象棋）：中途換邊，棋盤跟著翻轉，
+  // 輪到電腦就走；教學鎖定與目前棋局其他設定不變。
+  const newColor = els.playerColor.value;
+  pendingTeaching = null;
+  cancelAiSearch();
+  clearTeach();
+  selected = null;
+  legalTargets = [];
+  state.game.playerColor = newColor;
+  state.game.flipped = newColor === 'b';
+  updateSettings(state, {
+    mode: state.game.mode,
+    playerColor: newColor,
+    flipped: state.game.flipped,
+  });
+  persist();
+  refresh();
+  maybeAiMove();
+});
 
 els.level.addEventListener('change', () => {
   // The single remembered level: saved for next time and applied to the
