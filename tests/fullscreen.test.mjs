@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const root = new URL('../', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const html = read('index.html');
+const css = read('css/styles.css');
+const app = read('js/app.js');
+
+test('滿版浮動按鈕、面板與回合標示存在於 index.html', () => {
+  assert.match(html, /id="panel-fab"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="panel-fab"[^>]*aria-controls="control-panel"/);
+  assert.match(html, /id="panel-fab"[^>]*>☰<\/button>/);
+  assert.match(html, /id="control-panel" class="control-panel"/);
+  assert.match(html, /id="turn-indicator" class="turn-indicator"/);
+});
+
+test('控制按鈕不複製：每個既有控制 id 只出現一次', () => {
+  for (const id of [
+    'mode-select', 'level-select', 'teaching-enabled',
+    'new-game', 'flip-board', 'resign', 'show-hint', 'confirm-trial',
+    'retry-trial', 'cancel-hint', 'undo', 'move-list', 'status',
+  ]) {
+    const count = html.split(`id="${id}"`).length - 1;
+    assert.equal(count, 1, `#${id} 應只出現一次，實際 ${count} 次`);
+  }
+});
+
+test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
+  // 預設（非滿版）三個新元素都不顯示。
+  assert.match(css, /\.panel-fab, \.turn-indicator, \.control-panel \{ display: none; \}/);
+  // 滿版樣式全包在 pointer: coarse 媒體查詢內。
+  const coarse = css.slice(css.indexOf('@media (pointer: coarse)'));
+  assert.ok(coarse.length > 0, '應有 @media (pointer: coarse)');
+  for (const selector of [
+    'html.two-player-fullscreen .app-header',
+    'html.two-player-fullscreen .layout',
+    'html.two-player-fullscreen #board-root',
+    'html.two-player-fullscreen .panel-fab',
+    'html.two-player-fullscreen .turn-indicator',
+    'html.two-player-fullscreen.panel-open .control-panel',
+  ]) {
+    assert.ok(coarse.includes(selector), `${selector} 應在粗指標媒體查詢內`);
+    assert.equal(css.indexOf(selector), css.lastIndexOf(selector), `${selector} 不應在媒體查詢外重複定義`);
+  }
+  // 棋盤近滿版尺寸：寬高都扣兩倍留白，不貼邊；頁面不捲動。
+  assert.match(coarse, /--board-gutter: clamp\(12px, 3vmin, 28px\);/);
+  assert.match(coarse, /width: min\(calc\(100vw - var\(--board-gutter\) \* 2\), calc\(100dvh - var\(--board-gutter\) \* 2\)\);/);
+  assert.ok(!/width: min\(100vw, 100dvh\);/.test(coarse), '不應再有貼邊滿版尺寸公式');
+  // 留白後棋盤回復圓角（不再 border-radius: 0 貼邊）。
+  assert.match(coarse, /\.board-wrap \{[^}]*border-radius: 10px;/s);
+  assert.ok(!/\.board-wrap \{ border-radius: 0; \}/.test(coarse), '棋盤不應再貼邊直角');
+  // FAB／回合標示用留白變數定位，落在留白區；直向對調對齊軸。
+  assert.match(coarse, /\.panel-fab \{[^}]*right: var\(--fab-right\);[^}]*bottom: var\(--fab-bottom\);/s);
+  assert.match(coarse, /\.turn-indicator \{[^}]*top: var\(--turn-top\);[^}]*left: var\(--turn-left\);/s);
+  assert.match(css, /@media \(pointer: coarse\) and \(orientation: portrait\) \{[^}]*--fab-right: max\(var\(--board-gutter\)/s);
+  assert.match(css, /@media \(pointer: coarse\) and \(orientation: portrait\) \{[\s\S]*--turn-left: max\(var\(--board-gutter\)/);
+  // 面板與 FAB 右緣對齊、寬不超出扣留白後的棋盤寬。
+  assert.match(coarse, /\.control-panel \{[^}]*right: var\(--fab-right\);[^}]*bottom: calc\(var\(--fab-bottom\) \+ 3rem\);/s);
+  assert.match(coarse, /\.control-panel \{[^}]*width: min\(calc\(100vw - var\(--board-gutter\) \* 2\), 24rem\);/s);
+  assert.match(coarse, /html\.two-player-fullscreen body \{[^}]*overflow: hidden;/s);
+  // 面板內容過長時內部捲動。
+  assert.match(coarse, /\.control-panel \{[^}]*overflow-y: auto;/s);
+  // 面板限高約 50dvh，展開時仍看得到一部分棋盤。
+  assert.match(coarse, /\.control-panel \{[^}]*max-height: 50dvh;/s);
+});
+
+test('留白公式推算：各尺寸棋盤四邊至少留 clamp 留白', () => {
+  // 從 CSS 讀 clamp 參數推算，避免測試與樣式各寫一份數字。
+  const [, min, vmin, max] = css.match(/--board-gutter: clamp\((\d+)px, ([\d.]+)vmin, (\d+)px\);/).map(Number);
+  const gutter = (w, h) => Math.min(max, Math.max(min, (Math.min(w, h) * vmin) / 100));
+  const board = (w, h) => Math.min(w - gutter(w, h) * 2, h - gutter(w, h) * 2);
+  // 手機直向：3vmin=11.7 夾到下限 12，棋盤 366，左右各 12。
+  assert.equal(gutter(390, 844), 12);
+  assert.equal(board(390, 844), 366);
+  // 平板直向／橫向：3vmin=24，棋盤 752，受約束軸兩邊各 24。
+  assert.equal(gutter(800, 1280), 24);
+  assert.equal(board(800, 1280), 752);
+  assert.equal(gutter(1280, 800), 24);
+  assert.equal(board(1280, 800), 752);
+  // 大螢幕夾到上限 28，不無限放大留白。
+  assert.equal(gutter(1600, 1200), 28);
+  // 任一尺寸四邊留白都不小於 gutter（置中，受約束軸恰等於）。
+  for (const [w, h] of [[390, 844], [800, 1280], [1280, 800], [844, 390], [768, 1024]]) {
+    const side = (w - board(w, h)) / 2;
+    const top = (h - board(w, h)) / 2;
+    assert.ok(side >= gutter(w, h) - 1e-9 && top >= gutter(w, h) - 1e-9, `${w}x${h} 四邊留白應 >= ${gutter(w, h)}`);
+    assert.ok(Math.abs(side - gutter(w, h)) < 1e-9 || Math.abs(top - gutter(w, h)) < 1e-9,
+      `${w}x${h} 受約束軸留白應恰為 gutter`);
+  }
+});
+
+test('升變彈窗 z-index 在浮動面板與 FAB 之上', () => {
+  const zOf = (pattern) => Number(css.match(pattern)[1]);
+  const fabZ = zOf(/\.panel-fab \{[^}]*z-index: (\d+);/s);
+  const panelZ = zOf(/\.panel-open \.control-panel \{[^}]*z-index: (\d+);/s);
+  const dialogZ = zOf(/\.dialog-backdrop \{[^}]*z-index: (\d+);/s);
+  assert.ok(dialogZ > panelZ && panelZ > fabZ, `dialog ${dialogZ} > panel ${panelZ} > fab ${fabZ}`);
+});
+
+test('app.js 以雙人模式＋粗指標切換滿版 class', () => {
+  assert.match(app, /window\.matchMedia\('\(pointer: coarse\)'\)/);
+  assert.match(app, /state\.game\.mode === 'two' && coarsePointer\.matches/);
+  assert.match(app, /classList\.toggle\('two-player-fullscreen', active\)/);
+  // refresh() 每次同步：開新局切模式、重新整理還原雙人存檔都走這條。
+  assert.match(app, /function refresh\(animation = null\) \{\s*syncFullscreenLayout\(\);/);
+  assert.match(app, /coarsePointer\.addEventListener\?\.\('change', syncFullscreenLayout\)/);
+});
+
+test('面板重用既有 DOM 節點，離開滿版原位還原', () => {
+  for (const node of [
+    'els.teachingBar', 'els.quickActions', 'els.topPlayer', 'els.bottomPlayer',
+    'els.hintOutput', 'els.status', 'els.message', 'els.sidePanel',
+  ]) {
+    assert.ok(app.includes(node), `panelNodes 應含 ${node}`);
+  }
+  assert.ok(!app.includes('els.profileSwitch'), 'panelNodes 不應再含使用者切換');
+  // 教學列與五格按鈕排在面板最上方（panelNodes 前兩項）。
+  const panelList = app.slice(app.indexOf('const panelNodes = ['), app.indexOf('];', app.indexOf('const panelNodes = [')));
+  const order = [...panelList.matchAll(/els\.(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(order.slice(0, 2), ['teachingBar', 'quickActions']);
+  assert.match(app, /els\.controlPanel\.append\(\.\.\.panelNodes\)/);
+  assert.match(app, /placeholder\.parentNode\.insertBefore\(node, placeholder\)/);
+  assert.match(app, /setPanelOpen\(false\)/);
+});
+
+test('FAB 切換面板、點面板外收起、面板內操作不自動收起', () => {
+  assert.match(app, /els\.panelFab\.addEventListener\('click', \(\) => setPanelOpen\(!panelOpen\)\)/);
+  assert.match(app, /els\.controlPanel\.contains\(event\.target\)/);
+  assert.match(app, /els\.panelFab\.contains\(event\.target\)/);
+  assert.match(app, /classList\.toggle\('panel-open', open\)/);
+  assert.match(app, /setAttribute\('aria-expanded', String\(open\)\)/);
+});
+
+test('回合標示隨 refresh 同步輪到誰', () => {
+  assert.match(app, /els\.turnIndicator\.textContent = status\.over/);
+  assert.match(app, /`輪到\$\{colorName\(game\.turn\(\)\)\}/);
+});
+
+test('Service Worker 快取版本已升至 v3', () => {
+  const sw = read('sw.js');
+  assert.match(sw, /const CACHE = 'kite-chess-v3';/);
+  for (const path of ['./index.html', './css/styles.css', './js/app.js']) {
+    assert.ok(sw.includes(`'${path}'`), `CORE 應含 ${path}`);
+  }
+});
+
+test('介面無使用者切換與父子字樣，標題為 KiteChess 西洋棋', () => {
+  assert.match(html, /<title>KiteChess 西洋棋<\/title>/);
+  assert.match(html, /<h1>KiteChess 西洋棋<\/h1>/);
+  for (const id of ['profile-switch', 'profile-dad', 'profile-son']) {
+    assert.ok(!html.includes(`id="${id}"`), `index.html 不應再有 #${id}`);
+  }
+  const manifest = read('manifest.json');
+  assert.equal(JSON.parse(manifest).name, 'KiteChess 西洋棋');
+  assert.equal(JSON.parse(manifest).short_name, '西洋棋');
+  // 使用者可見文字（HTML／manifest／app 訊息／CSS／SW）不寫死父子。
+  for (const [name, text] of [
+    ['index.html', html], ['manifest.json', manifest],
+    ['js/app.js', app], ['css/styles.css', css], ['sw.js', read('sw.js')],
+  ]) {
+    assert.ok(!/爸爸|兒子|父子/.test(text), `${name} 不應出現爸爸／兒子／父子`);
+  }
+  assert.match(app, /已重置為新局；設定保留。/);
+});

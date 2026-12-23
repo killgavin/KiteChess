@@ -9,7 +9,7 @@ import {
   saveState,
   teachingEnabledForGame,
   twoPlayerTeachingLocked,
-  updateProfile,
+  updateSettings,
 } from './storage.js';
 import {
   TrialLimiter,
@@ -32,8 +32,6 @@ const els = {
   message: $('message'),
   topPlayer: $('top-player'),
   bottomPlayer: $('bottom-player'),
-  profileDad: $('profile-dad'),
-  profileSon: $('profile-son'),
   mode: $('mode-select'),
   playerColor: $('player-color-select'),
   playerColorRow: $('player-color-row'),
@@ -56,6 +54,12 @@ const els = {
   moveList: $('move-list'),
   promotionDialog: $('promotion-dialog'),
   promotionCancel: $('promotion-cancel'),
+  teachingBar: $('teaching-bar'),
+  quickActions: $('quick-actions'),
+  sidePanel: $('side-panel'),
+  panelFab: $('panel-fab'),
+  controlPanel: $('control-panel'),
+  turnIndicator: $('turn-indicator'),
 };
 
 let state = loadState();
@@ -67,7 +71,7 @@ try {
   const fallback = defaultState();
   state.game = fallback.game;
   game = GameController.fromSaved(state.game);
-  loadMessage = '保存的棋局資料損壞，已重置為新局；父子設定保留。';
+  loadMessage = '保存的棋局資料損壞，已重置為新局；設定保留。';
 }
 
 const engine = new EngineClient();
@@ -90,9 +94,72 @@ const trialLimiter = new TrialLimiter();
 
 const board = new BoardView(els.boardRoot, onSquareClick);
 
-function profileName(id) {
-  return id === 'son' ? '兒子' : '爸爸';
+// ---------- 雙人對戰近滿版（觸控裝置，棋盤四邊留白見 CSS） ----------
+// 觸發：目前棋局是雙人模式（state.game.mode === 'two'）且粗指標
+// （pointer: coarse）。只改模式下拉選單不算，要開新局套用後才切換，
+// 與既有「模式需按開新局才套用」行為一致；重新整理後存檔是雙人
+// 模式時，第一次 refresh() 就直接進入滿版。
+// 面板內容是把既有控制節點搬進 #control-panel（不複製按鈕，事件與
+// 狀態原樣保留），離開滿版時依 placeholder 註解節點原位還原。
+// 桌面滑鼠（fine pointer）與人機模式完全不搬動、版面不變；
+// CSS 亦把滿版樣式全包在 @media (pointer: coarse) 內雙重把關。
+const coarsePointer = window.matchMedia('(pointer: coarse)');
+// 面板內順序：教學狀態、提示五格（最上方，教學流程先用）、吃子資訊、
+// 狀態訊息、對局設定＋走法紀錄（side-panel 整塊）。
+const panelNodes = [
+  els.teachingBar,
+  els.quickActions,
+  els.topPlayer,
+  els.bottomPlayer,
+  els.hintOutput,
+  els.status,
+  els.message,
+  els.sidePanel,
+];
+const panelPlaceholders = new Map(panelNodes.map((node) => {
+  const placeholder = document.createComment('fullscreen-placeholder');
+  node.parentNode.insertBefore(placeholder, node);
+  return [node, placeholder];
+}));
+let controlsInPanel = false;
+let panelOpen = false;
+
+function setPanelOpen(open) {
+  panelOpen = open;
+  document.documentElement.classList.toggle('panel-open', open);
+  els.panelFab.setAttribute('aria-expanded', String(open));
+  els.panelFab.setAttribute('aria-label', open ? '關閉控制面板' : '開啟控制面板');
 }
+
+function syncFullscreenLayout() {
+  const active = state.game.mode === 'two' && coarsePointer.matches;
+  document.documentElement.classList.toggle('two-player-fullscreen', active);
+  if (active && !controlsInPanel) {
+    els.controlPanel.append(...panelNodes);
+    controlsInPanel = true;
+  } else if (!active && controlsInPanel) {
+    for (const node of panelNodes) {
+      const placeholder = panelPlaceholders.get(node);
+      placeholder.parentNode.insertBefore(node, placeholder);
+    }
+    controlsInPanel = false;
+    setPanelOpen(false);
+  }
+}
+
+els.panelFab.addEventListener('click', () => setPanelOpen(!panelOpen));
+// 點面板外收起；面板內操作（含教學提示流程）不自動收起，由使用者
+// 自己收。FAB 本身的點擊已在上面切換，不在這裡重複處理。
+document.addEventListener('click', (event) => {
+  if (!panelOpen) return;
+  if (els.controlPanel.contains(event.target) || els.panelFab.contains(event.target)) return;
+  setPanelOpen(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && panelOpen) setPanelOpen(false);
+});
+// 接上／拔掉滑鼠等指標型態改變時，即時進出滿版。
+coarsePointer.addEventListener?.('change', syncFullscreenLayout);
 
 function colorName(color) {
   return color === 'w' ? '白方' : '黑方';
@@ -115,7 +182,6 @@ function persist() {
     mode: state.game.mode,
     playerColor: state.game.playerColor,
     level: state.game.level,
-    profile: state.game.profile,
     teaching: state.game.teaching,
     flipped: state.game.flipped,
     cooldown: state.game.cooldown,
@@ -124,11 +190,10 @@ function persist() {
   saveState(state);
 }
 
-function syncControlsFromProfile() {
-  const profile = state.profiles[state.activeProfile];
-  els.mode.value = profile.mode;
-  els.playerColor.value = profile.playerColor;
-  els.level.value = String(profile.level);
+function syncControlsFromSettings() {
+  els.mode.value = state.settings.mode;
+  els.playerColor.value = state.settings.playerColor;
+  els.level.value = String(state.settings.level);
 }
 
 function pendingSettings() {
@@ -149,11 +214,6 @@ function pendingTeachingValue() {
     // preference without touching the finished game's locked value.
     if (pending.mode === 'two' && twoPlayerTeachingLocked(state.game) && game.status().over) {
       return pendingTeaching !== null ? pendingTeaching : (state.twoTeaching ?? state.game.teaching);
-    }
-    // The other profile is active: the checkbox edits the next game's
-    // preference, not the current game's teaching value.
-    if (pending.mode === 'ai' && state.activeProfile !== state.game.profile) {
-      return pendingTeaching !== null ? pendingTeaching : state.teaching;
     }
     return state.game.teaching;
   }
@@ -221,6 +281,7 @@ function trialCheckSquare() {
 }
 
 function refresh(animation = null) {
+  syncFullscreenLayout();
   const status = game.status();
   const dangers = currentDangers();
   const dangerKey = `${positionId()}|${dangers.map((d) => d.square).join(',')}`;
@@ -261,6 +322,12 @@ function refresh(animation = null) {
       : teach.stage === 'trial'
         ? '試走中，尚未走子'
         : status.text;
+  // 滿版時棋盤邊的小回合標示（非滿版時 CSS 隱藏）。
+  els.turnIndicator.textContent = status.over
+    ? status.text
+    : teach.stage === 'trial'
+      ? '試走中'
+      : `輪到${colorName(game.turn())}${status.inCheck ? '（將軍）' : ''}`;
   els.teachingLabel.textContent = `教學：${teachingOn() ? '開' : '關'}`;
   els.teachingLabel.classList.toggle('teaching-off', !teachingOn());
   els.teachingStage.textContent = teachingStageText({
@@ -289,7 +356,7 @@ function renderPlayerBar(element, color, captured) {
   let label = colorName(color);
   if (state.game.mode === 'ai') {
     label += color === state.game.playerColor
-      ? ` · ${profileName(state.game.profile)}`
+      ? ' · 你'
       : ` · 電腦 ${LEVELS[state.game.level].label}`;
   }
   element.innerHTML = '';
@@ -325,8 +392,6 @@ function renderMoveList() {
 }
 
 function syncControlStates() {
-  els.profileDad.classList.toggle('active', state.activeProfile === 'dad');
-  els.profileSon.classList.toggle('active', state.activeProfile === 'son');
   const pending = pendingSettings();
   els.playerColorRow.hidden = pending.mode !== 'ai';
   els.levelRow.hidden = pending.mode !== 'ai';
@@ -340,15 +405,10 @@ function syncControlStates() {
   els.mode.disabled = animating;
   els.playerColor.disabled = animating;
   els.level.disabled = animating;
-  els.profileDad.disabled = animating;
-  els.profileSon.disabled = animating;
   els.newGame.disabled = animating;
   els.flip.disabled = animating;
 
   const notes = [];
-  if (state.activeProfile !== state.game.profile) {
-    notes.push(`目前棋局是${profileName(state.game.profile)}的設定；切換到${profileName(state.activeProfile)}不會遺失棋局，開新局後套用${profileName(state.activeProfile)}設定。`);
-  }
   if (pending.mode !== state.game.mode
     || (pending.mode === 'ai' && pending.playerColor !== state.game.playerColor)) {
     notes.push('模式與執色需按「開新局」才套用，目前棋局不變；教學模式將依勾選套用到新局。');
@@ -744,7 +804,6 @@ function startNewGame() {
   animating = false;
   if (animationTimer) clearTimeout(animationTimer);
   animationTimer = null;
-  const profile = state.profiles[state.activeProfile];
   const teaching = pendingTeachingValue();
   if (pending.mode === 'two') state.twoTeaching = teaching;
   else state.teaching = teaching;
@@ -756,9 +815,8 @@ function startNewGame() {
     mode: pending.mode,
     playerColor: pending.playerColor,
     level: pending.level,
-    profile: state.activeProfile,
     teaching,
-    flipped: (pending.mode === 'ai' && pending.playerColor === 'b') || profile.flipped,
+    flipped: (pending.mode === 'ai' && pending.playerColor === 'b') || state.settings.flipped,
     resigned: null,
     cooldown: 0,
     started: false,
@@ -799,20 +857,13 @@ function undoMove() {
 
 function resignGame() {
   const color = state.game.mode === 'ai' ? state.game.playerColor : game.turn();
-  const label = state.game.mode === 'ai' ? profileName(state.game.profile) : colorName(color);
-  if (!confirm(`確定要讓${label}認輸嗎？`)) return;
+  const question = state.game.mode === 'ai'
+    ? '確定要認輸嗎？'
+    : `確定要讓${colorName(color)}認輸嗎？`;
+  if (!confirm(question)) return;
   cancelAiSearch();
   clearTeach();
   game.resign(color);
-  persist();
-  refresh();
-}
-
-function switchProfile(profileId) {
-  if (state.activeProfile === profileId) return;
-  state.activeProfile = profileId;
-  pendingTeaching = null;
-  syncControlsFromProfile();
   persist();
   refresh();
 }
@@ -839,8 +890,6 @@ function closePromotionDialog() {
   refresh();
 }
 
-els.profileDad.addEventListener('click', () => switchProfile('dad'));
-els.profileSon.addEventListener('click', () => switchProfile('son'));
 els.newGame.addEventListener('click', startNewGame);
 els.undo.addEventListener('click', undoMove);
 els.resign.addEventListener('click', resignGame);
@@ -869,7 +918,7 @@ els.flip.addEventListener('click', () => {
   if (animating) return;
   clearTeach();
   state.game.flipped = !state.game.flipped;
-  updateProfile(state, state.activeProfile, { flipped: state.game.flipped });
+  updateSettings(state, { flipped: state.game.flipped });
   persist();
   refresh();
 });
@@ -894,7 +943,7 @@ for (const element of [els.mode, els.playerColor]) {
   element.addEventListener('change', () => {
     const pending = pendingSettings();
     pendingTeaching = null;
-    updateProfile(state, state.activeProfile, {
+    updateSettings(state, {
       mode: pending.mode,
       playerColor: pending.playerColor,
     });
@@ -904,8 +953,8 @@ for (const element of [els.mode, els.playerColor]) {
 }
 
 els.level.addEventListener('change', () => {
-  // Only the game owner's level change applies to the current game;
-  // adjusting the other person's level saves their preference only.
+  // The single remembered level: saved for next time and applied to the
+  // current AI game right away (see storage.js).
   applyLevelChange(state, Number(els.level.value));
   persist();
   refresh();
@@ -915,8 +964,8 @@ els.teachingEnabled.addEventListener('change', () => {
   const pending = pendingSettings();
   const value = els.teachingEnabled.checked;
   // Where the choice lands (current game vs next game's preference) is
-  // decided in storage.js; adjusting the other profile's settings or a
-  // different mode's preference never changes the current game.
+  // decided in storage.js; a different mode's preference never changes
+  // the current game.
   const applied = applyTeachingChange(state, pending.mode, value, {
     over: game.status().over,
   });
@@ -948,7 +997,7 @@ els.promotionCancel.addEventListener('click', closePromotionDialog);
 
 window.addEventListener('beforeunload', persist);
 
-syncControlsFromProfile();
+syncControlsFromSettings();
 if (loadMessage) setMessage(loadMessage);
 persist();
 refresh();

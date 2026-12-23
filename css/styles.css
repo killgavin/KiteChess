@@ -42,28 +42,6 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .app-header h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.4rem); }
 .app-header p { margin: 0.25rem 0 0; color: var(--muted); }
 
-.profile-switch {
-  display: flex;
-  padding: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-}
-
-.profile-switch button {
-  border: 0;
-  border-radius: 999px;
-  padding: 0.55rem 1rem;
-  background: transparent;
-  color: var(--ink);
-}
-
-.profile-switch button.active {
-  background: var(--accent);
-  color: white;
-  font-weight: 700;
-}
-
 .layout {
   display: grid;
   grid-template-columns: minmax(320px, 720px) minmax(280px, 360px);
@@ -293,7 +271,8 @@ select {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* 高於滿版浮動面板（40）與 FAB（30），升變選子永遠在最上層。 */
+  z-index: 60;
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -471,4 +450,142 @@ footer a { color: var(--accent-strong); }
 @media (min-width: 861px) and (max-width: 1100px) and (max-height: 900px) {
   .quick-actions { gap: 0.3rem; }
   .quick-actions button { padding: 0.55rem 0.1rem; font-size: 0.8rem; }
+}
+
+/* ---------- 雙人對戰近滿版（四邊留白）＋浮動面板（觸控裝置） ----------
+   觸發由 app.js 依「目前棋局雙人模式＋pointer: coarse」在 <html>
+   加上 .two-player-fullscreen；樣式再包一層媒體查詢，桌面滑鼠
+   （fine pointer）與人機模式完全不受影響。控制節點由 app.js 搬入
+   .control-panel（既有 DOM，不複製），離開滿版時原位還原。
+   棋盤不貼螢幕邊緣：四邊至少留 --board-gutter，置中放大。 */
+.panel-fab, .turn-indicator, .control-panel { display: none; }
+
+@media (pointer: coarse) {
+  html.two-player-fullscreen {
+    /* 留白：手機約 12px、平板約 24–28px，隨短邊縮放。 */
+    --board-gutter: clamp(12px, 3vmin, 28px);
+    /* FAB／回合標示落在留白區：橫向時上下對齊棋盤邊、左右靠螢幕角；
+       直向由下方 portrait 媒體查詢對調。 */
+    --fab-right: max(0.5rem, env(safe-area-inset-right));
+    --fab-bottom: max(var(--board-gutter), env(safe-area-inset-bottom));
+    --turn-top: max(var(--board-gutter), env(safe-area-inset-top));
+    --turn-left: max(0.5rem, env(safe-area-inset-left));
+  }
+
+  html.two-player-fullscreen,
+  html.two-player-fullscreen body {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  html.two-player-fullscreen .app-header,
+  html.two-player-fullscreen footer { display: none; }
+
+  html.two-player-fullscreen .layout {
+    display: block;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+  }
+
+  html.two-player-fullscreen .board-panel {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* 正方形棋盤盡量大，但寬高都扣掉兩倍留白，四邊不貼邊；
+     board-panel grid 置中，受約束的那軸留白恰為 --board-gutter。 */
+  html.two-player-fullscreen #board-root {
+    width: min(calc(100vw - var(--board-gutter) * 2), calc(100vh - var(--board-gutter) * 2));
+    width: min(calc(100vw - var(--board-gutter) * 2), calc(100dvh - var(--board-gutter) * 2));
+  }
+  /* 留白後棋盤回復圓角，加一層柔和陰影與底色分開。 */
+  html.two-player-fullscreen .board-wrap {
+    border-radius: 10px;
+    box-shadow: 0 10px 32px rgba(75, 48, 28, 0.18), inset 0 0 0 2px rgba(75, 48, 28, 0.25);
+  }
+
+  /* 右下留白區小顆半透明浮動按鈕，盡量不壓棋盤、不擋角落棋子。 */
+  html.two-player-fullscreen .panel-fab {
+    position: fixed;
+    right: var(--fab-right);
+    bottom: var(--fab-bottom);
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid rgba(255, 250, 242, 0.65);
+    border-radius: 50%;
+    background: rgba(75, 48, 28, 0.55);
+    color: #fffaf2;
+    font-size: 1.05rem;
+    line-height: 1;
+    box-shadow: 0 4px 14px rgba(45, 36, 27, 0.35);
+    touch-action: manipulation;
+  }
+
+  /* 左上留白區很小很淡的回合標示，不擋棋、不吃點擊。 */
+  html.two-player-fullscreen .turn-indicator {
+    position: fixed;
+    top: var(--turn-top);
+    left: var(--turn-left);
+    z-index: 25;
+    display: block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(255, 250, 242, 0.55);
+    color: rgba(45, 36, 27, 0.75);
+    font-size: 0.78rem;
+    font-weight: 700;
+    pointer-events: none;
+  }
+
+  /* 浮動面板：FAB 上方展開，內容過長時面板內部捲動；
+     展開後不自動收起（教學流程要用），點 FAB 或面板外才收。 */
+  html.two-player-fullscreen.panel-open .control-panel {
+    position: fixed;
+    /* 與 FAB 右緣對齊，展開在 FAB 上方。 */
+    right: var(--fab-right);
+    bottom: calc(var(--fab-bottom) + 3rem);
+    z-index: 40;
+    display: block;
+    /* 窄螢幕不超出棋盤寬（扣兩倍留白），寬螢幕上限 24rem。 */
+    width: min(calc(100vw - var(--board-gutter) * 2), 24rem);
+    /* 限高約 50dvh：展開時仍看得到一部分棋盤，內容在面板內捲動。 */
+    max-height: 50vh;
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--panel);
+    box-shadow: 0 18px 50px rgba(45, 36, 27, 0.35);
+  }
+
+  .control-panel .player-bar { min-height: 1.9rem; }
+  .control-panel .side-panel { margin-top: 0.85rem; }
+  .control-panel .card { padding: 0.85rem; }
+  .control-panel .move-list { max-height: 220px; }
+}
+
+/* 直向：棋盤受寬度約束、上下留白大，FAB／回合標示改左右對齊棋盤邊、
+   上下靠螢幕角，落在上下留白區不壓棋盤。 */
+@media (pointer: coarse) and (orientation: portrait) {
+  html.two-player-fullscreen {
+    --fab-right: max(var(--board-gutter), env(safe-area-inset-right));
+    --fab-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    --turn-top: max(0.5rem, env(safe-area-inset-top));
+    --turn-left: max(var(--board-gutter), env(safe-area-inset-left));
+  }
 }

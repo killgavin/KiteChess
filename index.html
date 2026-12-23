@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="西洋棋">
-  <title>父子西洋棋</title>
+  <title>KiteChess 西洋棋</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
@@ -17,12 +17,8 @@
 <body>
   <header class="app-header">
     <div>
-      <h1>父子西洋棋</h1>
+      <h1>KiteChess 西洋棋</h1>
       <p>雙人同裝置，或跟電腦下棋</p>
-    </div>
-    <div class="profile-switch" role="group" aria-label="使用者">
-      <button type="button" id="profile-dad">爸爸</button>
-      <button type="button" id="profile-son">兒子</button>
     </div>
   </header>
 
@@ -31,11 +27,11 @@
       <div class="player-bar" id="top-player"></div>
       <div id="board-root"></div>
       <div class="player-bar" id="bottom-player"></div>
-      <div class="teaching-bar">
+      <div class="teaching-bar" id="teaching-bar">
         <span id="teaching-label" class="teaching-label">教學：開</span>
         <span id="teaching-stage" class="teaching-stage"></span>
       </div>
-      <div class="quick-actions">
+      <div class="quick-actions" id="quick-actions">
         <button type="button" id="show-hint">提示</button>
         <button type="button" id="confirm-trial" disabled>就走這步</button>
         <button type="button" id="retry-trial" disabled>換一步試</button>
@@ -47,7 +43,7 @@
       <p id="message" class="message" role="alert"></p>
     </section>
 
-    <aside class="side-panel">
+    <aside class="side-panel" id="side-panel">
       <section class="card">
         <h2>對局設定</h2>
         <label>
@@ -94,6 +90,13 @@
       </section>
     </aside>
   </main>
+
+  <!-- 雙人近滿版（觸控裝置，棋盤四邊留白）專用：浮動按鈕、回合標示與控制面板。
+       面板內容由 app.js 把既有控制節點搬入，不複製按鈕。 -->
+  <div id="turn-indicator" class="turn-indicator" aria-live="polite"></div>
+  <button type="button" id="panel-fab" class="panel-fab" aria-label="開啟控制面板"
+          aria-expanded="false" aria-controls="control-panel">☰</button>
+  <section id="control-panel" class="control-panel" aria-label="控制面板"></section>
 
   <div id="promotion-dialog" class="dialog-backdrop" hidden>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="promotion-title">

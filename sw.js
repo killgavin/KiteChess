@@ -1,9 +1,9 @@
-// 父子西洋棋 Service Worker：網路優先、失敗用快取，避免使用者卡在舊版。
+// KiteChess 西洋棋 Service Worker：網路優先、失敗用快取，避免使用者卡在舊版。
 // 改版時把 CACHE 版本號 +1，舊快取會在 activate 時清掉。
 // skipWaiting + clients.claim：新版 SW 立即接管，不等所有分頁關閉；
 // 代價是同一分頁可能短暫混用新舊資源，但網路優先下每次載入都拿最新版，
 // 對個人用靜態站是划算的取捨（比照 KiteXiangqi）。
-const CACHE = 'kite-chess-v2';
+const CACHE = 'kite-chess-v3';
 const CORE = [
   './',
   './index.html',

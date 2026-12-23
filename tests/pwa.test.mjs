@@ -13,7 +13,7 @@ function pngSize(path) {
 
 test('manifest 合法且欄位齊全', () => {
   const manifest = JSON.parse(read('manifest.json'));
-  assert.equal(manifest.name, '父子西洋棋');
+  assert.equal(manifest.name, 'KiteChess 西洋棋');
   assert.equal(manifest.short_name, '西洋棋');
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.start_url, './');

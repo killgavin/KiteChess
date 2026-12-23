@@ -1,11 +1,14 @@
 export const STORAGE_KEY = 'kite-chess:v1';
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-const PROFILE_IDS = ['dad', 'son'];
+// Legacy saves kept one settings slot per person (dad/son) plus the
+// currently selected one. They are only read during migration below;
+// new saves carry a single `settings` object.
+const LEGACY_PROFILE_IDS = ['dad', 'son'];
 
-function profileDefaults(level) {
+function settingsDefaults() {
   return {
-    level,
+    level: 1,
     mode: 'ai',
     playerColor: 'w',
     flipped: false,
@@ -15,26 +18,23 @@ function profileDefaults(level) {
 export function defaultState() {
   return {
     version: 1,
-    activeProfile: 'dad',
-    // Teaching mode is one global setting (not per profile): remember the
-    // last choice. Human-vs-AI defaults on; two-player defaults off and is
-    // locked per game (see game.teaching).
+    // Teaching mode is one global setting: remember the last choice.
+    // Human-vs-AI defaults on; two-player defaults off and is locked
+    // per game (see game.teaching).
     teaching: true,
     // Last two-player teaching choice; null = never chosen, defaults off.
-    // Kept apart from `teaching` so a two-player game does not overwrite the
-    // human-vs-AI preference (and vice versa).
+    // Kept apart from `teaching` so a two-player game does not overwrite
+    // the human-vs-AI preference (and vice versa).
     twoTeaching: null,
-    profiles: {
-      dad: profileDefaults(1),
-      son: profileDefaults(2),
-    },
+    // Single settings slot: the level (and mode/color/flip) last used is
+    // remembered and applied on the next visit, like a typical chess app.
+    settings: settingsDefaults(),
     game: {
       initialFen: START_FEN,
       moves: [],
       mode: 'ai',
       playerColor: 'w',
       level: 1,
-      profile: 'dad',
       teaching: true,
       flipped: false,
       resigned: null,
@@ -49,7 +49,7 @@ function clampLevel(value, fallback) {
   return Number.isInteger(n) && n >= 1 && n <= 5 ? n : fallback;
 }
 
-function sanitizeProfile(raw, fallback) {
+function sanitizeSettings(raw, fallback) {
   if (!raw || typeof raw !== 'object') return { ...fallback };
   return {
     level: clampLevel(raw.level, fallback.level),
@@ -70,7 +70,8 @@ function sanitizeGame(raw, fallback) {
     mode: raw.mode === 'two' ? 'two' : 'ai',
     playerColor: raw.playerColor === 'b' ? 'b' : 'w',
     level: clampLevel(raw.level, fallback.level),
-    profile: PROFILE_IDS.includes(raw.profile) ? raw.profile : 'dad',
+    // A legacy `profile` field on the saved game is ignored (dropped):
+    // the in-progress game itself carries over unchanged.
     // Migrate the pre-teaching-mode hint settings: AI games used
     // hintEnabled, two-player games used twoPlayerHintAllowed (locked).
     teaching: typeof raw.teaching === 'boolean'
@@ -89,19 +90,20 @@ export function sanitizeState(raw) {
   const fallback = defaultState();
   if (!raw || typeof raw !== 'object') return fallback;
   const game = sanitizeGame(raw.game, fallback.game);
-  const activeProfile = PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad';
+  // Which legacy slot was selected last; only used to migrate old saves.
+  const legacyActive = LEGACY_PROFILE_IDS.includes(raw.activeProfile) ? raw.activeProfile : 'dad';
   return {
     version: 1,
-    activeProfile,
     // Migration source depends on the saved game's mode: an AI game's
     // hintEnabled is the AI preference; a two-player game's legacy fields
-    // belong to twoTeaching, so fall back to the current user's profile.
+    // belong to twoTeaching, so fall back to the previously selected
+    // legacy slot's hintEnabled.
     teaching: typeof raw.teaching === 'boolean'
       ? raw.teaching
       : game.mode === 'ai' && typeof raw.game?.hintEnabled === 'boolean'
         ? raw.game.hintEnabled
-        : typeof raw.profiles?.[activeProfile]?.hintEnabled === 'boolean'
-          ? raw.profiles[activeProfile].hintEnabled
+        : typeof raw.profiles?.[legacyActive]?.hintEnabled === 'boolean'
+          ? raw.profiles[legacyActive].hintEnabled
           : raw.profiles?.dad?.hintEnabled !== false,
     twoTeaching: typeof raw.twoTeaching === 'boolean'
       ? raw.twoTeaching
@@ -110,10 +112,11 @@ export function sanitizeState(raw) {
         : game.mode === 'two' && typeof raw.game?.teaching === 'boolean'
           ? raw.game.teaching
           : null,
-    profiles: {
-      dad: sanitizeProfile(raw.profiles?.dad, fallback.profiles.dad),
-      son: sanitizeProfile(raw.profiles?.son, fallback.profiles.son),
-    },
+    // Single settings: prefer the new shape; otherwise migrate the
+    // previously selected legacy slot (its level becomes the one level).
+    settings: raw.settings && typeof raw.settings === 'object'
+      ? sanitizeSettings(raw.settings, fallback.settings)
+      : sanitizeSettings(raw.profiles?.[legacyActive], fallback.settings),
     game,
   };
 }
@@ -137,22 +140,21 @@ export function saveState(state, storage = globalThis.localStorage) {
   }
 }
 
-export function updateProfile(state, profileId, patch) {
-  if (!PROFILE_IDS.includes(profileId)) throw new Error(`unknown profile: ${profileId}`);
-  state.profiles[profileId] = sanitizeProfile(
-    { ...state.profiles[profileId], ...patch },
-    defaultState().profiles[profileId],
+export function updateSettings(state, patch) {
+  state.settings = sanitizeSettings(
+    { ...state.settings, ...patch },
+    settingsDefaults(),
   );
-  return state.profiles[profileId];
+  return state.settings;
 }
 
-// Changing the active profile's level only touches the saved game when the
-// game belongs to that profile; adjusting the other person's level saves
-// their preference for their next game and leaves the current game alone.
+// Changing the level saves it as the remembered level and, when the
+// current game is human-vs-AI, applies to that game immediately. During
+// a two-player game it only sets the level for the next AI game.
 export function applyLevelChange(state, level) {
-  updateProfile(state, state.activeProfile, { level });
-  if (state.game.mode === 'ai' && state.game.profile === state.activeProfile) {
-    state.game.level = state.profiles[state.activeProfile].level;
+  updateSettings(state, { level });
+  if (state.game.mode === 'ai') {
+    state.game.level = state.settings.level;
     return 'current';
   }
   return 'next';
@@ -160,8 +162,7 @@ export function applyLevelChange(state, level) {
 
 // Apply a teaching checkbox change. Returns where the choice landed:
 // 'current' (this game), 'next' (preference for the next game only), or
-// 'ignored' (locked two-player game still in progress). Adjusting settings
-// while the other profile is active never changes the current AI game.
+// 'ignored' (locked two-player game still in progress).
 export function applyTeachingChange(state, pendingMode, value, { over = false } = {}) {
   if (pendingMode !== state.game.mode) {
     if (pendingMode === 'two') state.twoTeaching = value;
@@ -171,10 +172,6 @@ export function applyTeachingChange(state, pendingMode, value, { over = false } 
   if (twoPlayerTeachingLocked(state.game)) {
     if (!over) return 'ignored';
     state.twoTeaching = value;
-    return 'next';
-  }
-  if (state.game.mode === 'ai' && state.activeProfile !== state.game.profile) {
-    state.teaching = value;
     return 'next';
   }
   state.game.teaching = value;

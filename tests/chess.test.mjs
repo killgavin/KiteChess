@@ -16,9 +16,10 @@ import {
   defaultState,
   loadState,
   sanitizeState,
+  saveState,
   teachingEnabledForGame,
   twoPlayerTeachingLocked,
-  updateProfile,
+  updateSettings,
 } from '../js/storage.js';
 
 function play(game, moves) {
@@ -99,52 +100,96 @@ test('PV converts to SAN', () => {
   assert.equal(pvToSan(undefined, [], ['e2e4', 'e7e5', 'g1f3']), 'e4 e5 Nf3');
 });
 
-test('profile settings are isolated and bad storage resets safely', () => {
+test('single settings: level remembered across visits, bad storage resets safely', () => {
   const state = defaultState();
-  assert.equal(state.profiles.dad.level, 1);
-  updateProfile(state, 'dad', { level: 4 });
-  assert.equal(state.profiles.dad.level, 4);
-  assert.equal(state.profiles.son.level, 2);
-  // Teaching mode is one global setting, not per profile.
+  assert.equal(state.settings.level, 1);
+  assert.equal('profiles' in state, false);
+  assert.equal('activeProfile' in state, false);
+  assert.equal('profile' in state.game, false);
+  updateSettings(state, { level: 4 });
+  assert.equal(state.settings.level, 4);
+  // Teaching mode is one global setting.
   assert.equal(state.teaching, true);
-  assert.equal('hintEnabled' in state.profiles.dad, false);
+
+  // The chosen level is saved and applied on the next visit.
+  const store = new Map();
+  const fakeStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  assert.equal(saveState(state, fakeStorage), true);
+  assert.equal(loadState(fakeStorage).settings.level, 4);
 
   const brokenStorage = { getItem: () => '{broken json' };
-  assert.equal(loadState(brokenStorage).profiles.dad.level, 1);
-  assert.equal(sanitizeState({ profiles: { dad: { level: 99 } } }).profiles.dad.level, 1);
+  assert.equal(loadState(brokenStorage).settings.level, 1);
+  assert.equal(sanitizeState({ settings: { level: 99 } }).settings.level, 1);
+  assert.equal(sanitizeState(null).settings.level, 1);
 });
 
-test('adjusting the other profile never changes the current game', () => {
-  // Dad's Lv1 AI game in progress, teaching on.
+test('level and teaching changes apply directly to the current AI game', () => {
+  // Lv1 AI game in progress, teaching on.
   const state = defaultState();
   state.game.moves = ['e2e4', 'e7e5'];
   state.game.started = true;
-  assert.equal(state.game.profile, 'dad');
   assert.equal(state.game.level, 1);
   assert.equal(state.game.teaching, true);
 
-  // Switch to son (no new game), set son to Lv5 and teaching off: only
-  // son's preference / the next game's preference may change.
-  state.activeProfile = 'son';
-  assert.equal(applyLevelChange(state, 5), 'next');
-  assert.equal(state.profiles.son.level, 5);
-  assert.equal(state.game.level, 1);
-  assert.equal(applyTeachingChange(state, 'ai', false), 'next');
-  assert.equal(state.teaching, false);
-  assert.equal(state.game.teaching, true);
-
-  // Reload: dad's menu still Lv1 and the saved game is still Lv1/teaching on.
-  state.activeProfile = 'dad';
-  const reloaded = sanitizeState(JSON.parse(JSON.stringify(state)));
-  assert.equal(reloaded.profiles.dad.level, 1);
-  assert.equal(reloaded.game.level, 1);
-  assert.equal(reloaded.game.teaching, true);
-
-  // The game owner adjusting their own settings still applies immediately.
-  assert.equal(applyLevelChange(state, 3), 'current');
-  assert.equal(state.game.level, 3);
+  // One settings slot: changing the level applies to this game at once
+  // and is remembered for next time.
+  assert.equal(applyLevelChange(state, 5), 'current');
+  assert.equal(state.settings.level, 5);
+  assert.equal(state.game.level, 5);
   assert.equal(applyTeachingChange(state, 'ai', false), 'current');
+  assert.equal(state.teaching, false);
   assert.equal(state.game.teaching, false);
+
+  // Reload: remembered level and the saved game both keep the new values.
+  const reloaded = sanitizeState(JSON.parse(JSON.stringify(state)));
+  assert.equal(reloaded.settings.level, 5);
+  assert.equal(reloaded.game.level, 5);
+  assert.equal(reloaded.game.teaching, false);
+  assert.deepEqual(reloaded.game.moves, ['e2e4', 'e7e5']);
+
+  // During a two-player game the level only sets the next AI game.
+  state.game.mode = 'two';
+  assert.equal(applyLevelChange(state, 2), 'next');
+  assert.equal(state.settings.level, 2);
+  assert.equal(state.game.level, 5);
+});
+
+test('legacy dad/son save migrates to the previously selected settings', () => {
+  const legacy = {
+    activeProfile: 'son',
+    profiles: {
+      dad: { level: 4, mode: 'ai', playerColor: 'w', flipped: false },
+      son: { level: 2, mode: 'two', playerColor: 'b', flipped: true },
+    },
+    game: {
+      mode: 'ai', profile: 'dad', level: 4, teaching: true,
+      moves: ['e2e4', 'e7e5'], started: true,
+    },
+  };
+  const migrated = sanitizeState(legacy);
+  // The selected slot (son) becomes the single settings, level included.
+  assert.deepEqual(migrated.settings, { level: 2, mode: 'two', playerColor: 'b', flipped: true });
+  assert.equal('profiles' in migrated, false);
+  assert.equal('activeProfile' in migrated, false);
+  // The in-progress game survives; its legacy profile field is dropped.
+  assert.equal('profile' in migrated.game, false);
+  assert.equal(migrated.game.level, 4);
+  assert.deepEqual(migrated.game.moves, ['e2e4', 'e7e5']);
+  const restored = GameController.fromSaved(migrated.game);
+  assert.deepEqual(restored.historySan(), ['e4', 'e5']);
+
+  // Selected the other way: dad's level wins instead.
+  const dadSelected = sanitizeState({ ...legacy, activeProfile: 'dad' });
+  assert.equal(dadSelected.settings.level, 4);
+
+  // Missing/invalid selection falls back to the old default slot.
+  assert.equal(sanitizeState({ profiles: legacy.profiles }).settings.level, 4);
+
+  // No legacy data at all: current defaults.
+  assert.equal(sanitizeState({}).settings.level, 1);
 });
 
 test('two-player teaching locks after game starts', () => {
@@ -484,7 +529,7 @@ test('retry during init (uciok/readyok wait) isolates worker generations', async
 
 test('migration source follows saved game mode', () => {
   // Two-player legacy game: its teaching value feeds twoTeaching, and the
-  // AI preference comes from the current user's profile, not the game.
+  // AI preference comes from the previously selected legacy slot, not the game.
   const two = sanitizeState({
     activeProfile: 'son',
     profiles: { dad: { hintEnabled: true }, son: { hintEnabled: false } },
