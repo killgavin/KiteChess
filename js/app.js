@@ -8,6 +8,7 @@ import {
   loadState,
   saveState,
   teachingEnabledForGame,
+  teachingForNewGame,
   twoPlayerTeachingLocked,
   updateSettings,
 } from './storage.js';
@@ -200,22 +201,17 @@ function pendingSettings() {
   };
 }
 
-// Teaching value the checkbox should show for the pending settings:
-// current game when the mode matches, otherwise the next game's default
-// (AI: last global choice; two-player: off) unless the user just toggled it.
+// Teaching value the checkbox should show for the pending settings, and
+// the value a same-mode new game would use: the current game's choice
+// (manual override kept), except a finished locked two-player game,
+// where the checkbox sets the next game's preference without touching
+// the finished game's locked value. A mode switch instead resets to
+// the new mode's default; that happens in startNewGame({ modeSwitch }).
 function pendingTeachingValue() {
-  const pending = pendingSettings();
-  if (pending.mode === state.game.mode) {
-    // Locked two-player game already over: checkbox sets the next game's
-    // preference without touching the finished game's locked value.
-    if (pending.mode === 'two' && twoPlayerTeachingLocked(state.game) && game.status().over) {
-      return pendingTeaching !== null ? pendingTeaching : (state.twoTeaching ?? state.game.teaching);
-    }
-    return state.game.teaching;
-  }
-  if (pendingTeaching !== null) return pendingTeaching;
-  // Two-player: first time defaults off, afterwards remember last choice.
-  return pending.mode === 'two' ? (state.twoTeaching ?? false) : state.teaching;
+  return teachingForNewGame(state, pendingSettings().mode, {
+    over: game.status().over,
+    pendingTeaching,
+  });
 }
 
 function isHumanTurn() {
@@ -757,7 +753,7 @@ async function requestHint() {
 
 // Returns false when the user cancels the overwrite confirmation, so
 // callers that triggered this from a control change can revert it.
-function startNewGame() {
+function startNewGame({ modeSwitch = false } = {}) {
   const pending = pendingSettings();
   if (game.moves.length > 0 && !game.status().over) {
     const ok = confirm('目前棋局尚未結束，新局會覆蓋它。確定要開新局嗎？');
@@ -772,7 +768,13 @@ function startNewGame() {
   animating = false;
   if (animationTimer) clearTimeout(animationTimer);
   animationTimer = null;
-  const teaching = pendingTeachingValue();
+  // 切換模式：教學回到新模式預設（人機開、雙人關），覆蓋手動設定；
+  // 同模式開新局：保留手動設定。確認取消在上面已 return，什麼都不動。
+  const teaching = teachingForNewGame(state, pending.mode, {
+    modeSwitch,
+    over: game.status().over,
+    pendingTeaching,
+  });
   if (pending.mode === 'two') state.twoTeaching = teaching;
   else state.teaching = teaching;
   pendingTeaching = null;
@@ -911,7 +913,7 @@ function closePromotionDialog() {
   refresh();
 }
 
-els.newGame.addEventListener('click', startNewGame);
+els.newGame.addEventListener('click', () => startNewGame());
 els.exportFen.addEventListener('click', exportFen);
 els.importFen.addEventListener('click', importFen);
 els.undo.addEventListener('click', undoMove);
@@ -964,6 +966,7 @@ els.retryEngine.addEventListener('click', async () => {
 
 els.mode.addEventListener('change', () => {
   const newMode = els.mode.value;
+  const previousPendingTeaching = pendingTeaching;
   pendingTeaching = null;
   if (newMode === state.game.mode) {
     updateSettings(state, {
@@ -976,11 +979,13 @@ els.mode.addEventListener('change', () => {
   }
   // Switching mode applies right away by starting a new game in the new
   // mode (same as xiangqi); startNewGame() keeps its confirmation when
-  // the current game is unfinished. Teaching for the new game comes
-  // from that mode's remembered preference via pendingTeachingValue().
-  const started = startNewGame();
+  // the current game is unfinished. Teaching resets to the new mode's
+  // default (AI on, two-player off), overriding any manual choice.
+  const started = startNewGame({ modeSwitch: true });
   if (!started) {
-    // Cancelled: revert the dropdown and settings to the current game.
+    // Cancelled: revert the dropdown, settings, and teaching choice to
+    // the current game; nothing about the current game changes.
+    pendingTeaching = previousPendingTeaching;
     els.mode.value = state.game.mode;
     updateSettings(state, {
       mode: state.game.mode,

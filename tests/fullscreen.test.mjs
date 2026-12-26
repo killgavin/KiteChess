@@ -134,7 +134,7 @@ test('回合標示隨 refresh 同步輪到誰', () => {
 
 test('Service Worker 快取版本已升至 v5', () => {
   const sw = read('sw.js');
-  assert.match(sw, /const CACHE = 'kite-chess-v5';/);
+  assert.match(sw, /const CACHE = 'kite-chess-v6';/);
   for (const path of ['./index.html', './css/styles.css', './js/app.js']) {
     assert.ok(sw.includes(`'${path}'`), `CORE 應含 ${path}`);
   }
@@ -160,15 +160,24 @@ test('介面無使用者切換與父子字樣，標題為 KiteChess 西洋棋', 
 });
 
 test('切換模式直接以新模式開新局，不用按新局', () => {
-  // mode change handler：與目前棋局不同就直接 startNewGame()。
+  // mode change handler：與目前棋局不同就直接 startNewGame({ modeSwitch })，
+  // 教學回到新模式預設（人機開、雙人關）。
   assert.match(app, /els\.mode\.addEventListener\('change', \(\) => \{/);
   assert.match(app, /if \(newMode === state\.game\.mode\) \{/);
-  assert.match(app, /const started = startNewGame\(\);/);
-  // startNewGame 保留未結束棋局 confirm，取消回傳 false。
+  assert.match(app, /const started = startNewGame\(\{ modeSwitch: true \}\);/);
+  // 同模式按「新局」不帶 modeSwitch，保留手動教學設定。
+  assert.match(app, /els\.newGame\.addEventListener\('click', \(\) => startNewGame\(\)\);/);
+  assert.match(app, /const teaching = teachingForNewGame\(state, pending\.mode, \{\s*modeSwitch,/);
+  // startNewGame 保留未結束棋局 confirm，取消回傳 false，且 confirm 在
+  // 任何狀態變更之前，取消時教學與原棋局都不變。
   assert.match(app, /if \(!ok\) return false;/);
   assert.match(app, /maybeAiMove\(\);\s*return true;/);
-  // 取消 confirm：下拉與 settings 回復目前棋局模式。
-  assert.match(app, /if \(!started\) \{\s*\/\/ Cancelled: revert[^\n]*\n\s*els\.mode\.value = state\.game\.mode;/);
+  // 取消 confirm：下拉、settings 與教學選擇回復目前棋局。
+  assert.match(app, /if \(!started\) \{\s*\/\/ Cancelled: revert[^\n]*\n\s*\/\/[^\n]*\n\s*pendingTeaching = previousPendingTeaching;\s*els\.mode\.value = state\.game\.mode;/);
+  // FEN 匯入不算切模式：教學沿用目前棋局，鎖定解除（started: false）。
+  const importBody = app.slice(app.indexOf('function importFen()'));
+  assert.match(importBody, /teaching: state\.game\.teaching,/);
+  assert.match(importBody, /started: false,/);
   // 模式與執子都立即生效，不再有 pending 提示。
   assert.ok(!app.includes('需按「開新局」') && !app.includes('需按「新局」才套用'),
     '不應再有 pending 提示');

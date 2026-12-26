@@ -17,7 +17,9 @@ import {
   loadState,
   sanitizeState,
   saveState,
+  teachingDefaultForMode,
   teachingEnabledForGame,
+  teachingForNewGame,
   twoPlayerTeachingLocked,
   updateSettings,
 } from '../js/storage.js';
@@ -200,6 +202,54 @@ test('two-player teaching locks after game starts', () => {
   assert.equal(twoPlayerTeachingLocked(game), true);
   assert.equal(teachingEnabledForGame({ ...game, teaching: true }), true);
   assert.equal(teachingEnabledForGame({ mode: 'ai', teaching: false }), false);
+});
+
+test('teaching defaults follow mode; switch resets, same-mode new game keeps manual choice', () => {
+  assert.equal(teachingDefaultForMode('ai'), true);
+  assert.equal(teachingDefaultForMode('two'), false);
+
+  // AI game with teaching manually turned off: switching to two-player
+  // resets to the two-player default (off), switching back to AI resets
+  // to on, overriding the manual off.
+  const ai = defaultState();
+  applyTeachingChange(ai, 'ai', false);
+  assert.equal(teachingForNewGame(ai, 'two', { modeSwitch: true }), false);
+  const two = defaultState();
+  two.game.mode = 'two';
+  two.game.teaching = true; // manual on for a teaching game
+  two.twoTeaching = true;
+  assert.equal(teachingForNewGame(two, 'ai', { modeSwitch: true }), true);
+  // Even a remembered AI-off preference is overridden by the switch.
+  two.teaching = false;
+  assert.equal(teachingForNewGame(two, 'ai', { modeSwitch: true }), true);
+  // And a remembered two-player-on preference is overridden switching in.
+  ai.twoTeaching = true;
+  assert.equal(teachingForNewGame(ai, 'two', { modeSwitch: true }), false);
+
+  // Same mode, next game: manual choice is kept both ways.
+  assert.equal(teachingForNewGame(ai, 'ai'), false);
+  assert.equal(teachingForNewGame(two, 'two'), true);
+  // Finished locked two-player game: next game uses the preference set
+  // after the game ended.
+  two.game.started = true;
+  assert.equal(teachingForNewGame(two, 'two', { over: true, pendingTeaching: false }), false);
+  assert.equal(teachingForNewGame(two, 'two', { over: true }), true);
+
+  // Restoring a saved in-progress game keeps its teaching value; the
+  // mode default never overwrites it.
+  const savedTwo = sanitizeState({
+    teaching: false,
+    twoTeaching: true,
+    game: { mode: 'two', teaching: true, started: true, moves: ['e2e4'] },
+  });
+  assert.equal(savedTwo.game.teaching, true);
+  const savedAi = sanitizeState({
+    teaching: false,
+    game: { mode: 'ai', teaching: false, started: true, moves: ['e2e4', 'e7e5'] },
+  });
+  assert.equal(savedAi.game.teaching, false);
+  // No save at all: fresh start follows the AI default.
+  assert.equal(defaultState().game.teaching, teachingDefaultForMode('ai'));
 });
 
 test('legacy hint settings migrate to teaching mode', () => {

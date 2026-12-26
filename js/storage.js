@@ -18,9 +18,9 @@ function settingsDefaults() {
 export function defaultState() {
   return {
     version: 1,
-    // Teaching mode is one global setting: remember the last choice.
-    // Human-vs-AI defaults on; two-player defaults off and is locked
-    // per game (see game.teaching).
+    // Teaching defaults follow the mode (AI on, two-player off; see
+    // teachingDefaultForMode). These slots remember a manual override
+    // within the same mode only: switching mode resets to the default.
     teaching: true,
     // Last two-player teaching choice; null = never chosen, defaults off.
     // Kept apart from `teaching` so a two-player game does not overwrite
@@ -182,6 +182,39 @@ export function applyTeachingChange(state, pendingMode, value, { over = false } 
 
 export function teachingEnabledForGame(game) {
   return game?.teaching === true;
+}
+
+// Teaching follows the mode by default: human-vs-AI on, two-player off.
+// The checkbox can still override it (AI any time; two-player before the
+// game starts or after it ends). Switching mode resets to the new mode's
+// default, while starting another game in the same mode keeps the manual
+// choice, so a run of same-mode games does not need re-toggling.
+export function teachingDefaultForMode(mode) {
+  return mode !== 'two';
+}
+
+// Teaching value for a game about to start in `pendingMode`.
+// - Mode switch (pendingMode differs from the current game): the new
+//   mode's default, overriding any earlier manual choice.
+// - Same mode: the current game's value, except a finished locked
+//   two-player game, where the checkbox already set the next game's
+//   preference (pendingTeaching / twoTeaching).
+export function teachingForNewGame(state, pendingMode, {
+  modeSwitch = false,
+  over = false,
+  pendingTeaching = null,
+} = {}) {
+  if (modeSwitch && pendingMode !== state.game.mode) {
+    return teachingDefaultForMode(pendingMode);
+  }
+  if (pendingMode === state.game.mode) {
+    if (pendingMode === 'two' && twoPlayerTeachingLocked(state.game) && over) {
+      return pendingTeaching ?? state.twoTeaching ?? state.game.teaching;
+    }
+    return state.game.teaching;
+  }
+  if (pendingTeaching !== null) return pendingTeaching;
+  return pendingMode === 'two' ? (state.twoTeaching ?? false) : state.teaching;
 }
 
 export function twoPlayerTeachingLocked(game) {
