@@ -25,6 +25,7 @@ import {
   stageAfterTrialQuotaExceeded,
   teachingStageText,
 } from './teaching.js';
+import { turnBannerState } from './turn-banner.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -58,7 +59,8 @@ const els = {
   sidePanel: $('side-panel'),
   panelFab: $('panel-fab'),
   controlPanel: $('control-panel'),
-  turnIndicator: $('turn-indicator'),
+  turnBannerTop: $('turn-banner-top'),
+  turnBannerBottom: $('turn-banner-bottom'),
 };
 
 let state = loadState();
@@ -106,7 +108,7 @@ const board = new BoardView(els.boardRoot, onSquareClick);
 const coarsePointer = window.matchMedia('(pointer: coarse)');
 // 面板內順序照象棋：教學列→五格（最上方，教學流程先用）→提示文字→
 // 原面板控制（side-panel 整塊，含模式…記譜、匯入匯出、訊息、授權連結）。
-// 狀態列在標題列，滿版時隱藏，回合由小標籤顯示。
+// 狀態列在標題列，滿版時隱藏，回合由上下（橫向左右）回合橫幅顯示。
 const panelNodes = [
   els.teachingBar,
   els.quickActions,
@@ -272,6 +274,30 @@ function trialCheckSquare() {
   return null;
 }
 
+function renderTurnBanner(status) {
+  const banner = turnBannerState({
+    turn: game.turn(),
+    inCheck: status.inCheck,
+    over: status.over,
+    winner: status.winner,
+    flipped: state.game.flipped,
+  });
+  for (const [el, side] of [[els.turnBannerTop, banner.top], [els.turnBannerBottom, banner.bottom]]) {
+    el.querySelector('.turn-text').textContent = side.text;
+    el.classList.toggle('turn-active', side.active);
+    el.classList.toggle('turn-waiting', !side.active);
+    el.classList.toggle('turn-check', side.check);
+    el.classList.toggle('turn-white', side.color === 'w');
+    el.classList.toggle('turn-black', side.color === 'b');
+  }
+  // aria-live 只掛下方橫幅，朗讀內容永遠是目前回合／結果那句，
+  // 不受上下方誰醒目影響。
+  const liveSide = banner.top.active && !banner.bottom.active ? banner.top : banner.bottom;
+  els.turnBannerBottom.setAttribute('aria-label', liveSide.text);
+  // 頁面底色跟回合微變（CSS 只在雙人滿版時套用）。
+  document.documentElement.dataset.turnTone = banner.tone;
+}
+
 function refresh(animation = null) {
   syncFullscreenLayout();
   const status = game.status();
@@ -314,12 +340,10 @@ function refresh(animation = null) {
       : teach.stage === 'trial'
         ? '試走中，尚未走子'
         : status.text;
-  // 滿版時棋盤邊的小回合標示（非滿版時 CSS 隱藏）。
-  els.turnIndicator.textContent = status.over
-    ? status.text
-    : teach.stage === 'trial'
-      ? '試走中'
-      : `輪到${colorName(game.turn())}${status.inCheck ? '（將軍）' : ''}`;
+  // 滿版回合橫幅（非滿版時 CSS 隱藏）：上下方顏色跟隨棋盤翻轉，
+  // 輪到的一方醒目、等待方淡化，被將軍與終局結果也在橫幅顯示。
+  // 試走預覽中維持目前回合顯示，不另外切換文案。
+  renderTurnBanner(status);
   els.teachingLabel.textContent = `教學：${teachingOn() ? '開' : '關'}`;
   els.teachingLabel.classList.toggle('teaching-off', !teachingOn());
   els.teachingStage.textContent = teachingStageText({

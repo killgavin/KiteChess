@@ -8,12 +8,14 @@ const html = read('index.html');
 const css = read('css/styles.css');
 const app = read('js/app.js');
 
-test('滿版浮動按鈕、面板與回合標示存在於 index.html', () => {
+test('滿版浮動按鈕、面板與回合橫幅存在於 index.html', () => {
   assert.match(html, /id="panel-fab"[^>]*aria-expanded="false"/);
   assert.match(html, /id="panel-fab"[^>]*aria-controls="control-panel"/);
   assert.match(html, /id="panel-fab"[^>]*>☰<\/button>/);
   assert.match(html, /id="control-panel" class="control-panel"/);
-  assert.match(html, /id="turn-indicator" class="turn-indicator"/);
+  assert.match(html, /id="turn-banner-top" class="turn-banner turn-banner-top"/);
+  assert.match(html, /id="turn-banner-bottom" class="turn-banner turn-banner-bottom"/);
+  assert.ok(!html.includes('turn-indicator'), '舊回合小標籤 pill 應移除，不要兩套並存');
 });
 
 test('控制按鈕不複製：每個既有控制 id 只出現一次', () => {
@@ -29,7 +31,7 @@ test('控制按鈕不複製：每個既有控制 id 只出現一次', () => {
 
 test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
   // 預設（非滿版）三個新元素都不顯示。
-  assert.match(css, /\.panel-fab, \.turn-indicator, \.control-panel \{ display: none; \}/);
+  assert.match(css, /\.panel-fab, \.turn-banner, \.control-panel \{ display: none; \}/);
   // 滿版樣式全包在 pointer: coarse 媒體查詢內。
   const coarse = css.slice(css.indexOf('@media (pointer: coarse)'));
   assert.ok(coarse.length > 0, '應有 @media (pointer: coarse)');
@@ -38,7 +40,6 @@ test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
     'html.two-player-fullscreen main.layout',
     'html.two-player-fullscreen #board-root',
     'html.two-player-fullscreen .panel-fab',
-    'html.two-player-fullscreen .turn-indicator',
     'html.two-player-fullscreen.panel-open .control-panel',
   ]) {
     assert.ok(coarse.includes(selector), `${selector} 應在粗指標媒體查詢內`);
@@ -46,15 +47,17 @@ test('滿版只在粗指標裝置生效，桌面與人機版面不變', () => {
   }
   // 棋盤近滿版尺寸：寬高都扣兩倍留白，不貼邊；頁面不捲動。
   assert.match(coarse, /--board-gutter: clamp\(12px, 3vmin, 28px\);/);
-  assert.match(coarse, /width: min\(calc\(100vw - var\(--board-gutter\) \* 2\), calc\(100dvh - var\(--board-gutter\) \* 2\)\);/);
+  assert.match(coarse, /--board-size: min\(calc\(100vw - var\(--board-gutter\) \* 2\), calc\(100dvh - var\(--board-gutter\) \* 2\)\);/);
+  assert.match(coarse, /#board-root \{[^}]*width: var\(--board-size\);/s);
   assert.ok(!/width: min\(100vw, 100dvh\);/.test(coarse), '不應再有貼邊滿版尺寸公式');
   // 留白後棋盤回復圓角（不再 border-radius: 0 貼邊）。
   assert.match(coarse, /\.board-wrap \{[^}]*border-radius: 8px;/s);
   assert.ok(!/\.board-wrap \{ border-radius: 0; \}/.test(coarse), '棋盤不應再貼邊直角');
-  // FAB 44px、偏移取留白一半（照象棋）；回合標示小標籤保留。
+  // FAB 44px、偏移取留白一半（照象棋）；回合橫幅在留白中央。
   assert.match(coarse, /--fab-right: calc\(env\(safe-area-inset-right, 0px\) \+ var\(--board-gutter\) \/ 2\);/);
   assert.match(coarse, /\.panel-fab \{[^}]*right: var\(--fab-right\);[^}]*bottom: var\(--fab-bottom\);[^}]*width: 44px;[^}]*height: 44px;/s);
-  assert.match(coarse, /\.turn-indicator \{[^}]*top: var\(--turn-top\);[^}]*left: var\(--turn-left\);/s);
+  assert.match(coarse, /\.turn-banner-bottom \{[^}]*top: calc\(100dvh - \(100dvh - var\(--board-size\)\) \/ 4\);/s);
+  assert.match(coarse, /\.turn-banner-top \{[^}]*rotate\(180deg\)/s);
   // 面板寬 min(92vw, 380px)、右緣對齊留白（照象棋）。
   assert.match(coarse, /\.control-panel \{[^}]*right: var\(--board-gutter\);[^}]*bottom: calc\(var\(--fab-bottom\) \+ 44px \+ 0\.5rem\);/s);
   assert.match(coarse, /\.control-panel \{[^}]*width: min\(92vw, 380px\);/s);
@@ -127,14 +130,15 @@ test('FAB 切換面板、點面板外收起、面板內操作不自動收起', (
   assert.match(app, /setAttribute\('aria-expanded', String\(open\)\)/);
 });
 
-test('回合標示隨 refresh 同步輪到誰', () => {
-  assert.match(app, /els\.turnIndicator\.textContent = status\.over/);
-  assert.match(app, /`輪到\$\{colorName\(game\.turn\(\)\)\}/);
+test('回合橫幅隨 refresh 同步輪到誰', () => {
+  assert.match(app, /renderTurnBanner\(status\);/);
+  assert.match(app, /turnBannerState\(\{/);
+  assert.match(app, /flipped: state\.game\.flipped,/);
 });
 
-test('Service Worker 快取版本已升至 v5', () => {
+test('Service Worker 快取版本已升至 v7', () => {
   const sw = read('sw.js');
-  assert.match(sw, /const CACHE = 'kite-chess-v6';/);
+  assert.match(sw, /const CACHE = 'kite-chess-v7';/);
   for (const path of ['./index.html', './css/styles.css', './js/app.js']) {
     assert.ok(sw.includes(`'${path}'`), `CORE 應含 ${path}`);
   }

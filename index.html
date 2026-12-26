@@ -88,9 +88,16 @@
     </aside>
   </main>
 
-  <!-- 雙人近滿版（觸控裝置，棋盤四邊留白）專用：浮動按鈕、回合標示與控制面板。
-       面板內容由 app.js 把既有控制節點搬入，不複製按鈕。 -->
-  <div id="turn-indicator" class="turn-indicator" aria-live="polite"></div>
+  <!-- 雙人近滿版（觸控裝置，棋盤四邊留白）專用：浮動按鈕、回合橫幅與控制面板。
+       面板內容由 app.js 把既有控制節點搬入，不複製按鈕。
+       回合橫幅：下方玩家正向、上方玩家旋轉 180 度給對面看（橫向改左右色塊）；
+       上方橫幅 aria-hidden，避免螢幕閱讀器重複朗讀。 -->
+  <div id="turn-banner-top" class="turn-banner turn-banner-top" aria-hidden="true">
+    <span class="turn-dot"></span><span class="turn-text"></span>
+  </div>
+  <div id="turn-banner-bottom" class="turn-banner turn-banner-bottom" aria-live="polite">
+    <span class="turn-dot"></span><span class="turn-text"></span>
+  </div>
   <button type="button" id="panel-fab" class="panel-fab" aria-label="開啟控制面板"
           aria-expanded="false" aria-controls="control-panel">☰</button>
   <section id="control-panel" class="control-panel" aria-label="控制面板"></section>

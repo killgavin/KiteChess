@@ -3,7 +3,7 @@
 // skipWaiting + clients.claim：新版 SW 立即接管，不等所有分頁關閉；
 // 代價是同一分頁可能短暫混用新舊資源，但網路優先下每次載入都拿最新版，
 // 對個人用靜態站是划算的取捨（比照 KiteXiangqi）。
-const CACHE = 'kite-chess-v6';
+const CACHE = 'kite-chess-v7';
 const CORE = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const CORE = [
   './js/game.js',
   './js/storage.js',
   './js/teaching.js',
+  './js/turn-banner.js',
   './vendor/chess.js',
   './vendor/stockfish-19-lite-single.js',
   './vendor/stockfish-19-lite-single.wasm',

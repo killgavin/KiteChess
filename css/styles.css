@@ -369,7 +369,7 @@ textarea { width: 100%; resize: vertical; }
    （fine pointer）與人機模式完全不受影響。控制節點由 app.js 搬入
    .control-panel（既有 DOM，不複製），離開滿版時原位還原。
    棋盤不貼螢幕邊緣：四邊至少留 --board-gutter，置中放大。 */
-.panel-fab, .turn-indicator, .control-panel { display: none; }
+.panel-fab, .turn-banner, .control-panel { display: none; }
 
 @media (pointer: coarse) {
   html.two-player-fullscreen {
@@ -378,9 +378,16 @@ textarea { width: 100%; resize: vertical; }
     /* FAB 貼角落留白區：偏移取留白的一半（照象棋），盡量不壓到棋盤。 */
     --fab-right: calc(env(safe-area-inset-right, 0px) + var(--board-gutter) / 2);
     --fab-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--board-gutter) / 2);
-    --turn-top: calc(env(safe-area-inset-top, 0px) + var(--board-gutter) / 2);
-    --turn-left: calc(env(safe-area-inset-left, 0px) + var(--board-gutter) / 2);
+    /* 正方形棋盤邊長，回合橫幅用它推算上下／左右留白的中央位置。 */
+    --board-size: min(calc(100vw - var(--board-gutter) * 2), calc(100dvh - var(--board-gutter) * 2));
   }
+
+  /* 頁面底色跟回合微變：白方回合淡暖白、黑方回合淡灰、和棋中性，
+     換手時平滑過渡，餘光就能感覺換人。 */
+  html.two-player-fullscreen body { transition: background-color 0.4s ease; }
+  html.two-player-fullscreen[data-turn-tone="white"] body { background: #faf3e8; }
+  html.two-player-fullscreen[data-turn-tone="black"] body { background: #eeeef0; }
+  html.two-player-fullscreen[data-turn-tone="draw"] body { background: var(--bg); }
 
   html.two-player-fullscreen,
   html.two-player-fullscreen body {
@@ -412,7 +419,7 @@ textarea { width: 100%; resize: vertical; }
      board-panel grid 置中，受約束的那軸留白恰為 --board-gutter。 */
   html.two-player-fullscreen #board-root {
     width: min(calc(100vw - var(--board-gutter) * 2), calc(100vh - var(--board-gutter) * 2));
-    width: min(calc(100vw - var(--board-gutter) * 2), calc(100dvh - var(--board-gutter) * 2));
+    width: var(--board-size);
   }
   /* 留白後棋盤回復圓角，加一層柔和陰影與底色分開。 */
   html.two-player-fullscreen .board-wrap {
@@ -442,20 +449,106 @@ textarea { width: 100%; resize: vertical; }
     touch-action: manipulation;
   }
 
-  /* 左上留白區很小很淡的回合標示，不擋棋、不吃點擊。 */
-  html.two-player-fullscreen .turn-indicator {
+  /* 回合橫幅（直向）：下留白中央下方玩家正向大字，上留白中央上方
+     玩家旋轉 180 度給對面看。輪到的一方 36px 粗體＋同色圓點，
+     等待方 26px 灰字；被將軍變紅底圓角橫幅白字。不吃點擊、
+     不遮棋盤，z-index 在 FAB（30）與面板（40）之下。 */
+  html.two-player-fullscreen .turn-banner {
     position: fixed;
-    top: var(--turn-top);
-    left: var(--turn-left);
+    left: 50%;
     z-index: 25;
-    display: block;
-    padding: 0.12rem 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+    padding: 0.35em 0.9em;
     border-radius: 999px;
-    background: rgba(255, 250, 242, 0.55);
-    color: rgba(45, 36, 27, 0.75);
-    font-size: 0.78rem;
-    font-weight: 700;
+    white-space: nowrap;
     pointer-events: none;
+    transition: background-color 0.4s ease, color 0.4s ease, font-size 0.35s ease;
+  }
+  /* 留白中央：上下留白各為 (100dvh - 棋盤邊長) / 2，取其一半。 */
+  html.two-player-fullscreen .turn-banner-bottom {
+    top: calc(100dvh - (100dvh - var(--board-size)) / 4);
+    transform: translate(-50%, -50%);
+  }
+  html.two-player-fullscreen .turn-banner-top {
+    top: calc((100dvh - var(--board-size)) / 4);
+    transform: translate(-50%, -50%) rotate(180deg);
+  }
+  html.two-player-fullscreen .turn-banner .turn-dot {
+    flex: none;
+    width: 0.55em;
+    height: 0.55em;
+    border-radius: 50%;
+  }
+  html.two-player-fullscreen .turn-banner.turn-active {
+    font-size: 36px;
+    font-weight: 800;
+  }
+  html.two-player-fullscreen .turn-banner.turn-waiting {
+    font-size: 26px;
+    font-weight: 400;
+    color: #96918c;
+  }
+  html.two-player-fullscreen .turn-banner.turn-active.turn-white { color: #4b301c; }
+  html.two-player-fullscreen .turn-banner.turn-active.turn-black { color: #1e1e1e; }
+  html.two-player-fullscreen .turn-banner.turn-white .turn-dot {
+    background: #fff;
+    border: 2px solid #8a7a68;
+  }
+  html.two-player-fullscreen .turn-banner.turn-black .turn-dot { background: #1e1e1e; }
+  html.two-player-fullscreen .turn-banner.turn-waiting .turn-dot {
+    background: #c9c2b8;
+    border-color: #c9c2b8;
+  }
+  /* 被將軍：紅底白字橫幅（圓點也變白），一眼看得到。 */
+  html.two-player-fullscreen .turn-banner.turn-check {
+    background: #b3261e;
+    color: #fff;
+  }
+  html.two-player-fullscreen .turn-banner.turn-check .turn-dot {
+    background: #fff;
+    border-color: #fff;
+  }
+
+  /* 橫向（方案 B 左右色塊）：上下只剩窄條，改用左右大留白——
+     右側色塊給下方玩家（正向）、左側色塊給上方玩家（旋轉 180 度）。
+     輪到方色塊底色加深＋40px 粗體，等待方淡底＋30px 灰字，
+     換手左右明暗互換；被將軍色塊紅底白字。FAB 在右下角，
+     色塊垂直置中，不重疊。 */
+  @media (orientation: landscape) {
+    html.two-player-fullscreen .turn-banner {
+      left: auto;
+      top: 50%;
+      justify-content: center;
+      width: min(244px, calc((100vw - var(--board-size)) / 2 - var(--board-gutter) * 1.5));
+      padding: 2rem 1rem;
+      border-radius: 16px;
+      background: rgba(255, 250, 242, 0.55);
+    }
+    html.two-player-fullscreen .turn-banner-bottom {
+      right: calc(var(--board-gutter) * 0.75);
+      transform: translateY(-50%);
+    }
+    html.two-player-fullscreen .turn-banner-top {
+      left: calc(var(--board-gutter) * 0.75);
+      transform: translateY(-50%) rotate(180deg);
+    }
+    html.two-player-fullscreen .turn-banner.turn-active { font-size: 40px; }
+    html.two-player-fullscreen .turn-banner.turn-waiting { font-size: 30px; }
+    html.two-player-fullscreen .turn-banner.turn-active.turn-white { background: #f3e2cf; }
+    html.two-player-fullscreen .turn-banner.turn-active.turn-black { background: #d9d9de; }
+    html.two-player-fullscreen .turn-banner.turn-waiting { background: rgba(240, 238, 233, 0.6); }
+    html.two-player-fullscreen .turn-banner.turn-check {
+      background: #b3261e;
+      color: #fff;
+    }
+  }
+
+  /* 系統減少動態：底色與橫幅不做過渡／放大動畫，直接切換。 */
+  @media (prefers-reduced-motion: reduce) {
+    html.two-player-fullscreen body,
+    html.two-player-fullscreen .turn-banner { transition: none; }
   }
 
   /* 浮動面板：FAB 上方展開，內容過長時面板內部捲動；
